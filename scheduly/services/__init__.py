@@ -1,7 +1,31 @@
-"""Сервисный слой Scheduly — перенос StoredProcedures.cs."""
+"""Сервисный слой Scheduly — перенос StoredProcedures.cs и ReferencesControl.cs."""
 
 from scheduly.services.errors import SchedulyError
-from scheduly.services.references import add_classroom, add_teacher
+from scheduly.services.references import (
+    add_class,
+    add_class_letter,
+    add_classroom,
+    add_subject,
+    add_subject_by_grade,
+    add_teacher,
+    delete_class,
+    delete_classroom,
+    delete_subject,
+    delete_subject_by_grade,
+    delete_teacher,
+    list_class_letters,
+    list_classes,
+    list_classroom_types,
+    list_classrooms,
+    list_grade_levels,
+    list_subjects,
+    list_subjects_by_grade,
+    list_teachers,
+    update_class,
+    update_classroom,
+    update_subject,
+    update_teacher,
+)
 from scheduly.services.schedule import (
     add_lesson,
     delete_lesson,
@@ -13,13 +37,34 @@ from scheduly.services.workload import add_workload, delete_workload
 
 __all__ = [
     "SchedulyError",
+    "add_class",
+    "add_class_letter",
     "add_classroom",
     "add_lesson",
+    "add_subject",
+    "add_subject_by_grade",
     "add_teacher",
     "add_workload",
+    "delete_class",
+    "delete_classroom",
     "delete_lesson",
+    "delete_subject",
+    "delete_subject_by_grade",
+    "delete_teacher",
     "delete_workload",
     "get_class_conflicts",
     "get_class_schedule",
+    "list_class_letters",
+    "list_classes",
+    "list_classroom_types",
+    "list_classrooms",
+    "list_grade_levels",
+    "list_subjects",
+    "list_subjects_by_grade",
+    "list_teachers",
+    "update_class",
+    "update_classroom",
     "update_lesson",
+    "update_subject",
+    "update_teacher",
 ]
