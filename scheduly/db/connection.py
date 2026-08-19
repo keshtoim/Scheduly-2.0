@@ -82,6 +82,13 @@ class Database:
             conn.commit()
             return cur.rowcount
 
+    def insert(self, sql: str, params: Sequence[Any] = ()) -> int:
+        """Выполняет одиночный INSERT, возвращает id новой строки (lastrowid)."""
+        with self.connect() as conn:
+            cur = conn.execute(sql, params)
+            conn.commit()
+            return cur.lastrowid
+
     def scalar(self, sql: str, params: Sequence[Any] = ()) -> Any:
         """Возвращает первое значение первой строки результата."""
         row = self.query_one(sql, params)
