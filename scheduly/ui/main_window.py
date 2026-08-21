@@ -1,29 +1,44 @@
-"""Главное окно — временный каркас на время переноса MainForm.cs.
+"""Главное окно: перенос MainForm.cs — TabWidget с ролевыми ограничениями.
 
-Полноценные вкладки (Расписание, Составление, Нагрузка, Справочники,
-управление пользователями) переносятся отдельными ветками поверх
-готового сервисного слоя (scheduly.services); здесь только окно,
-подтверждающее, что путь «вход -> приложение» работает целиком.
+Вкладка «Пользователи» видна только пользователям с can_manage_users
+(«Заместитель директора»), как и в оригинале (MainForm скрывает её же
+для остальных ролей). Расписание, Составление и Нагрузка — заглушки на
+время переноса; Справочники уже содержат рабочую вкладку «Учителя».
 """
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QLabel, QMainWindow
+from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 
 from scheduly.auth import AuthenticatedUser
+from scheduly.db.connection import Database
+from scheduly.ui.widgets.references_widget import ReferencesWidget
+
+
+def _placeholder(text: str) -> QWidget:
+    label = QLabel(text)
+    label.setStyleSheet("color: #6e6e6e;")
+    label.setContentsMargins(16, 16, 16, 16)
+    return label
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, user: AuthenticatedUser) -> None:
+    def __init__(self, user: AuthenticatedUser, db: Database) -> None:
         super().__init__()
         self._user = user
+        self._db = db
 
         self.setWindowTitle("Scheduly 2.0")
-        self.resize(900, 600)
+        self.resize(1280, 800)
 
-        greeting = QLabel(f"Добро пожаловать, {user.display_name}!\nРоль: {user.role_name}.")
-        greeting.setContentsMargins(16, 16, 16, 16)
-        self.setCentralWidget(greeting)
+        tabs = QTabWidget()
+        tabs.addTab(_placeholder("Вкладка «Расписание» в разработке."), "Расписание")
+        tabs.addTab(_placeholder("Вкладка «Составление» в разработке."), "Составление")
+        tabs.addTab(_placeholder("Вкладка «Нагрузка» в разработке."), "Нагрузка")
+        tabs.addTab(ReferencesWidget(db), "Справочники")
+        if user.can_manage_users:
+            tabs.addTab(_placeholder("Вкладка «Пользователи» в разработке."), "Пользователи")
+        self.setCentralWidget(tabs)
 
         access = "просмотр и составление" if user.can_edit else "только просмотр"
-        self.statusBar().showMessage(f"Расписание: {access}")
+        self.statusBar().showMessage(f"{user.display_name} — {user.role_name} | Расписание: {access}")

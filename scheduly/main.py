@@ -32,7 +32,7 @@ def main() -> int:
     if auth_dialog.exec() != AuthDialog.DialogCode.Accepted:
         return 0
 
-    window = MainWindow(auth_dialog.authenticated_user)
+    window = MainWindow(auth_dialog.authenticated_user, db)
     window.show()
     return app.exec()
 
