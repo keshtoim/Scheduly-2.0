@@ -58,22 +58,69 @@ def test_list_subjects_by_grade_matches_seed_count(db: Database) -> None:
     assert len(rows) == db.scalar("SELECT COUNT(*) FROM subjects_by_grade")
 
 
+def _unlinked_subject_for_grade(db: Database, grade_level_id: int) -> int:
+    return db.scalar(
+        "SELECT id FROM subjects WHERE id NOT IN "
+        "(SELECT subject_id FROM subjects_by_grade WHERE grade_level_id = ?)",
+        (grade_level_id,),
+    )
+
+
 def test_add_subject_by_grade_reuses_existing_difficulty(db: Database) -> None:
     before = db.scalar("SELECT COUNT(*) FROM difficulty_levels WHERE value = 7")
     assert before > 0  # уже есть в seed-данных
-    svc.add_subject_by_grade(db, grade_level_id=1, subject_id=1, difficulty_value=7)
+    subject_id = _unlinked_subject_for_grade(db, 1)
+    svc.add_subject_by_grade(db, grade_level_id=1, subject_id=subject_id, difficulty_value=7)
     after = db.scalar("SELECT COUNT(*) FROM difficulty_levels WHERE value = 7")
     assert after == before  # новая строка difficulty_levels не создана
 
 
 def test_add_subject_by_grade_rejects_non_positive_difficulty(db: Database) -> None:
+    subject_id = _unlinked_subject_for_grade(db, 1)
     with pytest.raises(SchedulyError):
-        svc.add_subject_by_grade(db, grade_level_id=1, subject_id=1, difficulty_value=0)
+        svc.add_subject_by_grade(db, grade_level_id=1, subject_id=subject_id, difficulty_value=0)
 
 
 def test_add_subject_by_grade_rejects_out_of_range_difficulty(db: Database) -> None:
+    subject_id = _unlinked_subject_for_grade(db, 1)
     with pytest.raises(SchedulyError):
-        svc.add_subject_by_grade(db, grade_level_id=1, subject_id=1, difficulty_value=99)
+        svc.add_subject_by_grade(db, grade_level_id=1, subject_id=subject_id, difficulty_value=99)
+
+
+def test_add_subject_by_grade_rejects_duplicate_link(db: Database) -> None:
+    existing = db.query_one("SELECT * FROM subjects_by_grade LIMIT 1")
+    with pytest.raises(SchedulyError):
+        svc.add_subject_by_grade(
+            db,
+            grade_level_id=existing["grade_level_id"],
+            subject_id=existing["subject_id"],
+            difficulty_value=5,
+        )
+
+
+def test_update_subject_by_grade_changes_difficulty(db: Database) -> None:
+    link = db.query_one("SELECT * FROM subjects_by_grade LIMIT 1")
+    svc.update_subject_by_grade(
+        db,
+        link["id"],
+        grade_level_id=link["grade_level_id"],
+        subject_id=link["subject_id"],
+        difficulty_value=11,
+    )
+    difficulty_id = db.scalar("SELECT difficulty_id FROM subjects_by_grade WHERE id = ?", (link["id"],))
+    assert db.scalar("SELECT value FROM difficulty_levels WHERE id = ?", (difficulty_id,)) == 11
+
+
+def test_update_subject_by_grade_rejects_duplicate_with_another_link(db: Database) -> None:
+    link_a, link_b = db.query("SELECT * FROM subjects_by_grade LIMIT 2")
+    with pytest.raises(SchedulyError):
+        svc.update_subject_by_grade(
+            db,
+            link_a["id"],
+            grade_level_id=link_b["grade_level_id"],
+            subject_id=link_b["subject_id"],
+            difficulty_value=5,
+        )
 
 
 def test_delete_subject_by_grade_used_in_workload_is_blocked(db: Database) -> None:

@@ -151,6 +151,20 @@ def list_subjects_by_grade(db: Database) -> list[sqlite3.Row]:
     return db.query(_SUBJECTS_BY_GRADE_QUERY)
 
 
+_DUPLICATE_SUBJECT_BY_GRADE_MESSAGE = "Этот предмет уже привязан к этой параллели!"
+
+
+def _find_or_create_difficulty_id(conn: sqlite3.Connection, value: int) -> int:
+    row = conn.execute("SELECT id FROM difficulty_levels WHERE value = ?", (value,)).fetchone()
+    if row is not None:
+        return row["id"]
+    try:
+        cur = conn.execute("INSERT INTO difficulty_levels (value) VALUES (?)", (value,))
+    except sqlite3.IntegrityError as exc:
+        raise _wrap_integrity_error(exc) from exc
+    return cur.lastrowid
+
+
 def add_subject_by_grade(
     db: Database,
     *,
@@ -161,30 +175,29 @@ def add_subject_by_grade(
     """Привязывает предмет к параллели с баллом сложности.
 
     Балл сложности ищется в справочнике difficulty_levels, а если
-    такого значения ещё нет — создаётся (как и в оригинале).
+    такого значения ещё нет — создаётся. Улучшение по сравнению с
+    оригиналом: повторная привязка того же предмета к той же
+    параллели отклоняется вместо тихого создания дубликата (в
+    ReferencesControl.cs двойной клик по строке только подставлял
+    значения в форму, и повторное нажатие «Добавить» создавало новую
+    запись с тем же предметом и параллелью).
 
     Raises:
-        SchedulyError: балл сложности не положителен, либо вне
-            допустимого диапазона СанПиН 1-13 (schema.sql).
+        SchedulyError: балл сложности вне допустимого диапазона
+            СанПиН 1-13, либо такая привязка уже существует.
     """
     if difficulty_value <= 0:
         raise SchedulyError(_INVALID_DIFFICULTY_MESSAGE)
 
     with db.transaction() as conn:
-        row = conn.execute(
-            "SELECT id FROM difficulty_levels WHERE value = ?", (difficulty_value,)
-        ).fetchone()
-        if row is not None:
-            difficulty_id = row["id"]
-        else:
-            try:
-                cur = conn.execute(
-                    "INSERT INTO difficulty_levels (value) VALUES (?)", (difficulty_value,)
-                )
-            except sqlite3.IntegrityError as exc:
-                raise _wrap_integrity_error(exc) from exc
-            difficulty_id = cur.lastrowid
+        duplicate = conn.execute(
+            "SELECT COUNT(*) FROM subjects_by_grade WHERE subject_id = ? AND grade_level_id = ?",
+            (subject_id, grade_level_id),
+        ).fetchone()[0]
+        if duplicate > 0:
+            raise SchedulyError(_DUPLICATE_SUBJECT_BY_GRADE_MESSAGE)
 
+        difficulty_id = _find_or_create_difficulty_id(conn, difficulty_value)
         cur = conn.execute(
             """
             INSERT INTO subjects_by_grade (subject_id, grade_level_id, difficulty_id)
@@ -193,6 +206,51 @@ def add_subject_by_grade(
             (subject_id, grade_level_id, difficulty_id),
         )
         return cur.lastrowid
+
+
+def update_subject_by_grade(
+    db: Database,
+    subject_by_grade_id: int,
+    *,
+    grade_level_id: int,
+    subject_id: int,
+    difficulty_value: int,
+) -> bool:
+    """Изменяет привязку предмета к параллели и/или балл сложности.
+
+    Не имеет прямого аналога в оригинале (там правки не было вовсе,
+    см. add_subject_by_grade) — добавлено для полноценного
+    редактирования вместо накопления дублей через повторное
+    добавление.
+
+    Raises:
+        SchedulyError: балл сложности вне допустимого диапазона,
+            либо такая привязка уже существует у другой записи.
+    """
+    if difficulty_value <= 0:
+        raise SchedulyError(_INVALID_DIFFICULTY_MESSAGE)
+
+    with db.transaction() as conn:
+        duplicate = conn.execute(
+            """
+            SELECT COUNT(*) FROM subjects_by_grade
+            WHERE subject_id = ? AND grade_level_id = ? AND id != ?
+            """,
+            (subject_id, grade_level_id, subject_by_grade_id),
+        ).fetchone()[0]
+        if duplicate > 0:
+            raise SchedulyError(_DUPLICATE_SUBJECT_BY_GRADE_MESSAGE)
+
+        difficulty_id = _find_or_create_difficulty_id(conn, difficulty_value)
+        cur = conn.execute(
+            """
+            UPDATE subjects_by_grade
+            SET subject_id = ?, grade_level_id = ?, difficulty_id = ?
+            WHERE id = ?
+            """,
+            (subject_id, grade_level_id, difficulty_id, subject_by_grade_id),
+        )
+        return cur.rowcount > 0
 
 
 def delete_subject_by_grade(db: Database, subject_by_grade_id: int) -> bool:
