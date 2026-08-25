@@ -1,9 +1,14 @@
 """Главное окно: перенос MainForm.cs — TabWidget с ролевыми ограничениями.
 
-Вкладка «Пользователи» видна только пользователям с can_manage_users
-(«Заместитель директора»), как и в оригинале (MainForm скрывает её же
-для остальных ролей). Составление и Нагрузка — заглушки на время
-переноса; Расписание и Справочники уже рабочие.
+В оригинале «Пользователи» и «Настройки» — не вкладки, а кнопки,
+открывающие отдельные диалоги (UserManagementForm/SettingsForm); здесь
+«Пользователи» сделана вкладкой — более привычный для табового
+интерфейса паттерн, а не буквальный перенос.
+
+Роли без права редактирования («Учитель») в оригинале не теряют
+вкладки Составление/Нагрузка/Справочники из вида — они просто
+задизейблены (tabControl.TabPages[...].Enabled = canEdit), поэтому
+здесь они тоже видны, но неактивны, а не скрыты.
 """
 
 from __future__ import annotations
@@ -12,6 +17,7 @@ from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 
 from scheduly.auth import AuthenticatedUser
 from scheduly.db.connection import Database
+from scheduly.ui.widgets.compose_schedule_tab import ComposeScheduleTab
 from scheduly.ui.widgets.references_widget import ReferencesWidget
 from scheduly.ui.widgets.schedule_view_tab import ScheduleViewTab
 
@@ -34,11 +40,16 @@ class MainWindow(QMainWindow):
 
         tabs = QTabWidget()
         tabs.addTab(ScheduleViewTab(db), "Расписание")
-        tabs.addTab(_placeholder("Вкладка «Составление» в разработке."), "Составление")
-        tabs.addTab(_placeholder("Вкладка «Нагрузка» в разработке."), "Нагрузка")
-        tabs.addTab(ReferencesWidget(db), "Справочники")
+        compose_index = tabs.addTab(ComposeScheduleTab(db), "Составление")
+        workload_index = tabs.addTab(_placeholder("Вкладка «Нагрузка» в разработке."), "Нагрузка")
+        references_index = tabs.addTab(ReferencesWidget(db), "Справочники")
         if user.can_manage_users:
             tabs.addTab(_placeholder("Вкладка «Пользователи» в разработке."), "Пользователи")
+
+        if not user.can_edit:
+            for index in (compose_index, workload_index, references_index):
+                tabs.setTabEnabled(index, False)
+
         self.setCentralWidget(tabs)
 
         access = "просмотр и составление" if user.can_edit else "только просмотр"
