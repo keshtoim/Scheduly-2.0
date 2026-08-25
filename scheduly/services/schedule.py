@@ -223,6 +223,74 @@ def teacher_conflict_description(
     return "Учитель уже ведёт другой урок в это время." if busy else None
 
 
+def conflict_description(db: Database, schedule_id: int) -> str:
+    """Человекочитаемое описание конфликта конкретного урока: перенос
+    GetConflictDescription из ComposeScheduleControl.cs. Описывает
+    отдельно конфликт по учителю и отдельно по кабинету — оба, если
+    есть оба."""
+    lesson = db.query_one("SELECT * FROM schedule_view WHERE schedule_id = ?", (schedule_id,))
+    if lesson is None:
+        return "Конфликт расписания."
+
+    parts: list[str] = []
+
+    teacher_conflict = db.query_one(
+        """
+        SELECT subject_name, teacher_full_name, class_name FROM schedule_view
+        WHERE day_of_week_id = ? AND lesson_number = ? AND teacher_id = ? AND schedule_id <> ?
+        """,
+        (lesson["day_of_week_id"], lesson["lesson_number"], lesson["teacher_id"], schedule_id),
+    )
+    if teacher_conflict is not None:
+        parts.append(
+            f"Учитель «{teacher_conflict['teacher_full_name']}» ведёт "
+            f"«{teacher_conflict['subject_name']}» у класса {teacher_conflict['class_name']}."
+        )
+
+    room_conflict = db.query_one(
+        """
+        SELECT subject_name, teacher_full_name, class_name, classroom_number FROM schedule_view
+        WHERE day_of_week_id = ? AND lesson_number = ? AND classroom_id = ? AND schedule_id <> ?
+        """,
+        (lesson["day_of_week_id"], lesson["lesson_number"], lesson["classroom_id"], schedule_id),
+    )
+    if room_conflict is not None:
+        parts.append(
+            f"Кабинет «{room_conflict['classroom_number']}» занят — там идёт "
+            f"«{room_conflict['subject_name']}» ({room_conflict['teacher_full_name']}) "
+            f"у класса {room_conflict['class_name']}."
+        )
+
+    return "\n".join(parts) if parts else "Конфликт расписания."
+
+
+def find_conflicting_lesson(db: Database, schedule_id: int) -> sqlite3.Row | None:
+    """Первая запись, конфликтующая с данным уроком (тот же слот, тот же
+    учитель или тот же кабинет) — перенос FindConflictingRow. Может
+    принадлежать другому классу; в этом случае «изменить другой урок»
+    в CellEditDialog всё равно откроется в контексте ТЕКУЩЕГО выбранного
+    класса — так же, как и в оригинале (известное ограничение, не
+    исправляем в рамках функционального переноса)."""
+    lesson = db.query_one("SELECT * FROM schedule_view WHERE schedule_id = ?", (schedule_id,))
+    if lesson is None:
+        return None
+    return db.query_one(
+        """
+        SELECT * FROM schedule_view
+        WHERE day_of_week_id = ? AND lesson_number = ? AND schedule_id <> ?
+          AND (teacher_id = ? OR classroom_id = ?)
+        LIMIT 1
+        """,
+        (
+            lesson["day_of_week_id"],
+            lesson["lesson_number"],
+            schedule_id,
+            lesson["teacher_id"],
+            lesson["classroom_id"],
+        ),
+    )
+
+
 def count_lessons_on_day(db: Database, class_id: int, day_of_week_id: int, exclude_schedule_id: int | None = None) -> int:
     """Сколько уроков уже стоит у класса в этот день — для проверки лимита
     из CheckDayLimit (CellEditForm.cs)."""

@@ -157,3 +157,71 @@ def test_count_lessons_on_day_excludes_given_schedule_id(db: Database) -> None:
     )
     with_self = svc.count_lessons_on_day(db, lesson["class_id"], lesson["day_of_week_id"])
     assert without_self == with_self - 1
+
+
+def _make_teacher_conflict(db: Database):
+    """Заводит настоящий конфликт учителя в обход сервисного слоя (тем
+    же способом, что и test_schedule_view_tab.py) — сервисы намеренно
+    не дают создать конфликт напрямую, а conflicts_view должен его
+    находить, если он всё же попал в БД (например, исторические данные)."""
+    from scheduly.services import workload as workload_svc
+
+    teacher_id = db.scalar("SELECT teacher_id FROM workload LIMIT 1")
+    wl_a = db.query_one("SELECT * FROM workload WHERE teacher_id = ? LIMIT 1", (teacher_id,))
+    other_class_id = db.scalar("SELECT id FROM classes WHERE id != ?", (wl_a["class_id"],))
+    subject_by_grade_id = db.scalar(
+        """
+        SELECT sbg.id FROM subjects_by_grade sbg
+        JOIN classes c ON c.grade_level_id = sbg.grade_level_id
+        WHERE c.id = ? AND sbg.id NOT IN (
+            SELECT subject_by_grade_id FROM workload WHERE class_id = ?
+        )
+        LIMIT 1
+        """,
+        (other_class_id, other_class_id),
+    )
+    wl_b = workload_svc.add_workload(
+        db, teacher_id=teacher_id, class_id=other_class_id,
+        subject_by_grade_id=subject_by_grade_id, hours_per_week=1,
+    )
+    classroom_a, classroom_b = (r["id"] for r in db.query("SELECT id FROM classrooms LIMIT 2"))
+    db.execute(
+        "INSERT INTO schedule (workload_id, classroom_id, day_of_week_id, lesson_number_id, week_parity) "
+        "VALUES (?, ?, 5, 8, 0)",
+        (wl_b, classroom_a),
+    )
+    db.execute(
+        "INSERT INTO schedule (workload_id, classroom_id, day_of_week_id, lesson_number_id, week_parity) "
+        "VALUES (?, ?, 5, 8, 0)",
+        (wl_a["id"], classroom_b),
+    )
+    schedule_id_a = db.scalar(
+        "SELECT id FROM schedule WHERE workload_id = ? AND day_of_week_id = 5 AND lesson_number_id = 8",
+        (wl_a["id"],),
+    )
+    schedule_id_b = db.scalar("SELECT id FROM schedule WHERE workload_id = ?", (wl_b,))
+    return schedule_id_a, schedule_id_b
+
+
+def test_conflict_description_reports_teacher_conflict(db: Database) -> None:
+    schedule_id_a, _ = _make_teacher_conflict(db)
+    description = svc.conflict_description(db, schedule_id_a)
+    assert "Учитель" in description
+    assert "ведёт" in description
+
+
+def test_conflict_description_none_when_no_conflict(db: Database) -> None:
+    lesson = db.query_one("SELECT id FROM schedule LIMIT 1")
+    assert svc.conflict_description(db, lesson["id"]) == "Конфликт расписания."
+
+
+def test_find_conflicting_lesson_returns_the_other_side(db: Database) -> None:
+    schedule_id_a, schedule_id_b = _make_teacher_conflict(db)
+    other = svc.find_conflicting_lesson(db, schedule_id_a)
+    assert other is not None
+    assert other["schedule_id"] == schedule_id_b
+
+
+def test_find_conflicting_lesson_none_when_no_conflict(db: Database) -> None:
+    lesson = db.query_one("SELECT id FROM schedule LIMIT 1")
+    assert svc.find_conflicting_lesson(db, lesson["id"]) is None
