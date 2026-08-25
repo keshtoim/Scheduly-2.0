@@ -61,10 +61,14 @@ class WorkloadTab(QWidget):
         self._search_edit.textChanged.connect(self._on_search_changed)
         self._search_hint = QLabel()
 
+        bulk_button = QPushButton("Массовое заполнение")
+        bulk_button.clicked.connect(self._on_bulk_fill_clicked)
+
         search_row = QHBoxLayout()
         search_row.addWidget(self._search_edit)
         search_row.addWidget(self._search_hint)
         search_row.addStretch()
+        search_row.addWidget(bulk_button)
 
         self._table = QTableWidget(0, len(_COLUMNS))
         self._table.setHorizontalHeaderLabels(_COLUMNS)
@@ -245,6 +249,16 @@ class WorkloadTab(QWidget):
             return
 
         workload.delete_workload(self._db, workload_id)
+        self.reload()
+
+    def _on_bulk_fill_clicked(self) -> None:
+        from scheduly.ui.dialogs.bulk_workload_dialog import BulkWorkloadDialog
+
+        dialog = BulkWorkloadDialog(self._db, parent=self)
+        dialog.exec()
+        # Перезагружаем таблицу независимо от того, как закрылся диалог —
+        # как и оригинал (buttonBulk_Click вызывает LoadWorkloadGrid()
+        # сразу после ShowDialog(), не глядя на DialogResult).
         self.reload()
 
     def _on_row_double_clicked(self, row: int, _column: int) -> None:
