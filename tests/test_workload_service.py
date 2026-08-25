@@ -71,3 +71,68 @@ def test_delete_workload_cascades_schedule_rows(db: Database) -> None:
 
 def test_delete_workload_unknown_id_returns_false(db: Database) -> None:
     assert svc.delete_workload(db, 999_999) is False
+
+
+def test_list_subjects_for_class_matches_workload(db: Database) -> None:
+    class_id = db.scalar("SELECT class_id FROM workload LIMIT 1")
+    expected = db.scalar(
+        "SELECT COUNT(DISTINCT subject_by_grade_id) FROM workload WHERE class_id = ?", (class_id,)
+    )
+    subjects = svc.list_subjects_for_class(db, class_id)
+    assert len(subjects) == expected
+    assert all("subject_name" in dict(row) for row in subjects)
+
+
+def test_list_subjects_for_class_empty_for_unused_class(db: Database) -> None:
+    unused_class_id = db.scalar(
+        "SELECT id FROM classes WHERE id NOT IN (SELECT DISTINCT class_id FROM workload)"
+    )
+    if unused_class_id is None:
+        pytest.skip("в seed-данных нет класса без нагрузки")
+    assert svc.list_subjects_for_class(db, unused_class_id) == []
+
+
+def test_list_teachers_for_class_matches_workload(db: Database) -> None:
+    class_id = db.scalar("SELECT class_id FROM workload LIMIT 1")
+    expected = db.scalar("SELECT COUNT(DISTINCT teacher_id) FROM workload WHERE class_id = ?", (class_id,))
+    teachers = svc.list_teachers_for_class(db, class_id)
+    assert len(teachers) == expected
+
+
+def test_resolve_workload_id_finds_existing(db: Database) -> None:
+    existing = db.query_one("SELECT * FROM workload LIMIT 1")
+    resolved = svc.resolve_workload_id(
+        db,
+        class_id=existing["class_id"],
+        subject_by_grade_id=existing["subject_by_grade_id"],
+        teacher_id=existing["teacher_id"],
+        subgroup=Subgroup(existing["subgroup"]) if existing["subgroup"] is not None else None,
+    )
+    assert resolved == existing["id"]
+
+
+def test_resolve_workload_id_creates_when_missing(db: Database) -> None:
+    class_id = db.scalar("SELECT class_id FROM workload LIMIT 1")
+    subject_by_grade_id = db.scalar(
+        """
+        SELECT sbg.id FROM subjects_by_grade sbg
+        JOIN classes c ON c.grade_level_id = sbg.grade_level_id
+        WHERE c.id = ? AND sbg.id NOT IN (
+            SELECT subject_by_grade_id FROM workload WHERE class_id = ?
+        )
+        LIMIT 1
+        """,
+        (class_id, class_id),
+    )
+    teacher_id = db.scalar("SELECT id FROM teachers LIMIT 1")
+
+    before = db.scalar("SELECT COUNT(*) FROM workload")
+    resolved = svc.resolve_workload_id(
+        db, class_id=class_id, subject_by_grade_id=subject_by_grade_id, teacher_id=teacher_id
+    )
+    after = db.scalar("SELECT COUNT(*) FROM workload")
+
+    assert after == before + 1
+    row = db.query_one("SELECT * FROM workload WHERE id = ?", (resolved,))
+    assert row["hours_per_week"] == 1
+    assert row["subgroup"] is None
