@@ -168,6 +168,15 @@ def get_class_conflicts(db: Database, class_id: int) -> list[sqlite3.Row]:
     )
 
 
+def get_all_conflict_slots(db: Database) -> set[tuple[int, int]]:
+    """Все (день, урок) слоты, где есть хоть один конфликт — перенос
+    GetAllConflicts из ViewScheduleControl.cs. В отличие от
+    get_class_conflicts не привязан к одному классу — нужен режиму
+    «Все классы», где подсвечивать нужно конфликты сразу всех."""
+    rows = db.query("SELECT DISTINCT day_of_week_id, lesson_number FROM conflicts_view")
+    return {(row["day_of_week_id"], row["lesson_number"]) for row in rows}
+
+
 def busy_teacher_ids(
     db: Database, day_of_week_id: int, lesson_number: int, exclude_schedule_id: int | None = None
 ) -> set[int]:
