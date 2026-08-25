@@ -3,10 +3,14 @@ FillGridFromDb из ComposeScheduleControl.cs.
 
 Список классов слева, сетка 8 уроков × 5 дней справа + строка
 суммарной сложности дня по СанПиН, переключатель чётности недели
-(обе/нечётная/чётная). Клик по пустой ячейке или по слоту с одним
-уроком открывает CellEditDialog; слоты с несколькими уроками
-(подгруппы/чётность) и диалог выбора при конфликте — следующим
-коммитом поверх этой же сетки.
+(обе/нечётная/чётная). Клик по ячейке:
+  • пустой слот              -> CellEditDialog без existing (добавление);
+  • один урок, без конфликта -> CellEditDialog с existing (правка);
+  • один урок, конфликт      -> ConflictDialog (этот/другой/отмена)
+                                  перед тем же CellEditDialog;
+  • несколько уроков в слоте -> контекстное меню (перенос
+                                  ShowMultiEntryMenu): выбрать, какой
+                                  редактировать, или добавить ещё один.
 """
 
 from __future__ import annotations
@@ -89,6 +93,7 @@ class ComposeScheduleTab(QWidget):
         self._table.setRowHeight(_DIFF_ROW, 28)
 
         self._slot_lessons: dict[tuple[int, int], list] = {}
+        self._conflict_slots: set[tuple[int, int]] = set()
 
         right_column = QVBoxLayout()
         right_column.addLayout(week_row)
@@ -143,6 +148,7 @@ class ComposeScheduleTab(QWidget):
     def _rebuild_grid(self) -> None:
         self._table.clearContents()
         self._slot_lessons = {}
+        self._conflict_slots = set()
         class_id = self._current_class_id()
         if class_id is None:
             self._clear_empty_slots()
@@ -152,7 +158,7 @@ class ComposeScheduleTab(QWidget):
         if self._week_view is not WeekParity.EVERY:
             rows = [r for r in rows if r["week_parity"] in (0, int(self._week_view))]
 
-        conflict_slots = {
+        self._conflict_slots = {
             (c["day_of_week_id"], c["lesson_number"])
             for c in schedule.get_class_conflicts(self._db, class_id)
         }
@@ -166,7 +172,7 @@ class ComposeScheduleTab(QWidget):
                 ScheduleCellEntry(
                     text=_format_lesson(lesson, self._week_view),
                     week_parity=lesson["week_parity"],
-                    is_conflict=key in conflict_slots,
+                    is_conflict=key in self._conflict_slots,
                 )
             )
 
@@ -220,22 +226,79 @@ class ComposeScheduleTab(QWidget):
         lesson_number = row + 1
         lessons = self._slot_lessons.get((day_id, lesson_number), [])
 
+        if len(lessons) == 0:
+            self._open_edit_dialog(class_id, day_id, lesson_number, existing=None)
+            return
+
+        if len(lessons) > 1:
+            from PySide6.QtGui import QCursor
+
+            menu = self._build_multi_entry_menu(class_id, day_id, lesson_number, lessons)
+            menu.exec(QCursor.pos())
+            return
+
+        existing = lessons[0]
+        if (day_id, lesson_number) in self._conflict_slots:
+            self._handle_conflict_click(class_id, day_id, lesson_number, existing)
+            return
+
+        self._open_edit_dialog(class_id, day_id, lesson_number, existing=existing)
+
+    def _open_edit_dialog(self, class_id: int, day_id: int, lesson_number: int, *, existing) -> None:
         from scheduly.ui.dialogs.cell_edit_dialog import CellEditDialog
 
-        if len(lessons) == 0:
-            dialog = CellEditDialog(
-                self._db, class_id=class_id, day_of_week_id=day_id, lesson_number=lesson_number, parent=self
-            )
-        elif len(lessons) == 1:
-            dialog = CellEditDialog(
-                self._db, class_id=class_id, day_of_week_id=day_id, lesson_number=lesson_number,
-                existing=lessons[0], parent=self,
-            )
-        else:
-            # Несколько уроков в слоте (подгруппы/чётность) — выбор через
-            # контекстное меню появится следующим коммитом; пока клик по
-            # такому слоту ничего не делает, как и по строке сложности.
+        dialog = CellEditDialog(
+            self._db, class_id=class_id, day_of_week_id=day_id, lesson_number=lesson_number,
+            existing=existing, parent=self,
+        )
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self._rebuild_grid()
+
+    def _handle_conflict_click(self, class_id: int, day_id: int, lesson_number: int, existing) -> None:
+        from scheduly.ui.dialogs.conflict_dialog import ConflictChoice, ConflictDialog
+
+        description = schedule.conflict_description(self._db, existing["schedule_id"])
+        conflict_dialog = ConflictDialog(description, parent=self)
+        conflict_dialog.exec()
+
+        if conflict_dialog.choice is ConflictChoice.CANCEL:
             return
+
+        if conflict_dialog.choice is ConflictChoice.EDIT_OTHER:
+            other = schedule.find_conflicting_lesson(self._db, existing["schedule_id"])
+            if other is None:
+                return
+            # «Другой» урок может принадлежать другому классу — открываем
+            # его всё равно в контексте текущего выбранного класса, как и
+            # оригинальный CellEditForm(_selectedClassId, ...): известное
+            # ограничение, не исправляется в рамках функционального переноса.
+            self._open_edit_dialog(class_id, other["day_of_week_id"], other["lesson_number"], existing=other)
+            return
+
+        self._open_edit_dialog(class_id, day_id, lesson_number, existing=existing)
+
+    def _build_multi_entry_menu(self, class_id: int, day_id: int, lesson_number: int, lessons: list):
+        from PySide6.QtGui import QAction
+        from PySide6.QtWidgets import QMenu
+
+        menu = QMenu(self._table)
+        for lesson in lessons:
+            action = QAction(f"Изменить: {_entry_menu_label(lesson)}", menu)
+            action.triggered.connect(
+                lambda _checked=False, entry=lesson: self._open_edit_dialog(
+                    class_id, day_id, lesson_number, existing=entry
+                )
+            )
+            menu.addAction(action)
+
+        menu.addSeparator()
+        add_action = QAction("+ Добавить урок в этот слот", menu)
+        add_action.triggered.connect(
+            lambda _checked=False: self._open_edit_dialog(class_id, day_id, lesson_number, existing=None)
+        )
+        menu.addAction(add_action)
+
+        return menu
 
         if dialog.exec() == dialog.DialogCode.Accepted:
             self._rebuild_grid()
@@ -249,6 +312,12 @@ def _format_lesson(lesson, week_view: WeekParity) -> str:
     prefix = prefix.strip()
     subject_line = f"{prefix} {lesson['subject_name']}" if prefix else lesson["subject_name"]
     return f"{subject_line}\n{lesson['teacher_full_name']}/{lesson['classroom_number']}"
+
+
+def _entry_menu_label(lesson) -> str:
+    prefix = f"{lesson['week_parity_label']}{lesson['subgroup_label']}".strip()
+    prefix = f"{prefix} " if prefix else ""
+    return f"{prefix}{lesson['subject_name']} — {lesson['teacher_full_name']}"
 
 
 def _difficulty_colors(total: int) -> tuple[QColor, QColor]:

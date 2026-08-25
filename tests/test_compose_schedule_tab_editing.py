@@ -118,7 +118,12 @@ def test_click_difficulty_row_is_noop(qapp, db: Database) -> None:
     mock_dialog.assert_not_called()
 
 
-def test_click_multi_entry_slot_is_noop_for_now(qapp, db: Database) -> None:
+def test_click_multi_entry_slot_opens_context_menu(qapp, db: Database) -> None:
+    """Раньше клик по многоурочному слоту ничего не делал (заглушка);
+    контекстное меню появилось отдельным коммитом — подробное покрытие
+    самого меню в test_compose_schedule_tab_conflicts.py, здесь только
+    факт, что _on_cell_clicked действительно его показывает, а не
+    открывает CellEditDialog напрямую."""
     from scheduly.models import Subgroup
     from scheduly.services import schedule as schedule_service
     from scheduly.services import workload as workload_service
@@ -145,6 +150,13 @@ def test_click_multi_entry_slot_is_noop_for_now(qapp, db: Database) -> None:
     index = next(i for i in range(tab._class_list.count()) if tab._class_list.item(i).data(256) == class_id)
     tab._class_list.setCurrentRow(index)
 
-    with patch("scheduly.ui.dialogs.cell_edit_dialog.CellEditDialog") as mock_dialog:
+    # QMenu.exec() — реальный Qt-биндинг, не перехватывается patch.object
+    # (вызов уходит мимо Python-уровня диспетчеризации); поэтому мокаем
+    # свой собственный _build_multi_entry_menu, а не сам QMenu.
+    with patch("scheduly.ui.dialogs.cell_edit_dialog.CellEditDialog") as mock_dialog, \
+         patch.object(ComposeScheduleTab, "_build_multi_entry_menu") as mock_build_menu:
         tab._on_cell_clicked(7, 4)
+
     mock_dialog.assert_not_called()
+    mock_build_menu.assert_called_once()
+    mock_build_menu.return_value.exec.assert_called_once()
