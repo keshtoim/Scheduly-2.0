@@ -2,8 +2,8 @@
 
 Вкладка «Пользователи» видна только пользователям с can_manage_users
 («Заместитель директора»), как и в оригинале (MainForm скрывает её же
-для остальных ролей). Расписание, Составление и Нагрузка — заглушки на
-время переноса; Справочники уже содержат рабочую вкладку «Учителя».
+для остальных ролей). Составление и Нагрузка — заглушки на время
+переноса; Расписание и Справочники уже рабочие.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 from scheduly.auth import AuthenticatedUser
 from scheduly.db.connection import Database
 from scheduly.ui.widgets.references_widget import ReferencesWidget
+from scheduly.ui.widgets.schedule_view_tab import ScheduleViewTab
 
 
 def _placeholder(text: str) -> QWidget:
@@ -32,7 +33,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
 
         tabs = QTabWidget()
-        tabs.addTab(_placeholder("Вкладка «Расписание» в разработке."), "Расписание")
+        tabs.addTab(ScheduleViewTab(db), "Расписание")
         tabs.addTab(_placeholder("Вкладка «Составление» в разработке."), "Составление")
         tabs.addTab(_placeholder("Вкладка «Нагрузка» в разработке."), "Нагрузка")
         tabs.addTab(ReferencesWidget(db), "Справочники")
