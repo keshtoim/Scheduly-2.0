@@ -64,11 +64,15 @@ class WorkloadTab(QWidget):
         bulk_button = QPushButton("Массовое заполнение")
         bulk_button.clicked.connect(self._on_bulk_fill_clicked)
 
+        import_button = QPushButton("Импорт из Excel")
+        import_button.clicked.connect(self._on_import_clicked)
+
         search_row = QHBoxLayout()
         search_row.addWidget(self._search_edit)
         search_row.addWidget(self._search_hint)
         search_row.addStretch()
         search_row.addWidget(bulk_button)
+        search_row.addWidget(import_button)
 
         self._table = QTableWidget(0, len(_COLUMNS))
         self._table.setHorizontalHeaderLabels(_COLUMNS)
@@ -260,6 +264,17 @@ class WorkloadTab(QWidget):
         # как и оригинал (buttonBulk_Click вызывает LoadWorkloadGrid()
         # сразу после ShowDialog(), не глядя на DialogResult).
         self.reload()
+
+    def _on_import_clicked(self) -> None:
+        from scheduly.ui.dialogs.import_workload_dialog import ImportWorkloadDialog
+
+        dialog = ImportWorkloadDialog(self._db, parent=self)
+        # В отличие от массового заполнения, здесь перезагружаем таблицу
+        # только если диалог закрылся Accepted (то есть реально что-то
+        # импортировано) — как и оригинал (LoadWorkloadGrid() вызывается
+        # только при ShowDialog() == DialogResult.OK).
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self.reload()
 
     def _on_row_double_clicked(self, row: int, _column: int) -> None:
         workload_id = self._table.item(row, 0).data(_ID_ROLE)
