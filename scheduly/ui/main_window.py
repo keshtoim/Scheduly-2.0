@@ -20,6 +20,7 @@ from scheduly.db.connection import Database
 from scheduly.ui.widgets.compose_schedule_tab import ComposeScheduleTab
 from scheduly.ui.widgets.references_widget import ReferencesWidget
 from scheduly.ui.widgets.schedule_view_tab import ScheduleViewTab
+from scheduly.ui.widgets.workload_tab import WorkloadTab
 
 
 def _placeholder(text: str) -> QWidget:
@@ -41,7 +42,7 @@ class MainWindow(QMainWindow):
         tabs = QTabWidget()
         tabs.addTab(ScheduleViewTab(db), "Расписание")
         compose_index = tabs.addTab(ComposeScheduleTab(db), "Составление")
-        workload_index = tabs.addTab(_placeholder("Вкладка «Нагрузка» в разработке."), "Нагрузка")
+        workload_index = tabs.addTab(WorkloadTab(db), "Нагрузка")
         references_index = tabs.addTab(ReferencesWidget(db), "Справочники")
         if user.can_manage_users:
             tabs.addTab(_placeholder("Вкладка «Пользователи» в разработке."), "Пользователи")

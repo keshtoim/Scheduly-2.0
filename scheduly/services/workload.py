@@ -121,3 +121,30 @@ def resolve_workload_id(
         hours_per_week=1,
         subgroup=subgroup,
     )
+
+
+def list_workload(db: Database) -> list[sqlite3.Row]:
+    """Вся нагрузка (workload_view) — перенос LoadWorkloadGrid из
+    WorkloadControl.cs, тот же порядок (параллель, класс, предмет)."""
+    return db.query("SELECT * FROM workload_view ORDER BY grade, class_name, subject_name")
+
+
+def get_workload_details(db: Database, workload_id: int) -> sqlite3.Row | None:
+    """Сырые поля одной записи нагрузки — для предзаполнения формы по
+    двойному клику (перенос запроса из dataGrid_CellDoubleClick)."""
+    return db.query_one("SELECT * FROM workload WHERE id = ?", (workload_id,))
+
+
+def suggest_teacher_for_subject(db: Database, subject_by_grade_id: int) -> int | None:
+    """Чаще всего используемый учитель для этого предмета-по-параллели —
+    перенос авто-подстановки из comboSubject_SelectedIndexChanged."""
+    return db.scalar(
+        """
+        SELECT teacher_id FROM workload
+        WHERE subject_by_grade_id = ?
+        GROUP BY teacher_id
+        ORDER BY COUNT(*) DESC
+        LIMIT 1
+        """,
+        (subject_by_grade_id,),
+    )
