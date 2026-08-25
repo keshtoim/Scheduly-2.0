@@ -1,8 +1,9 @@
 """Вкладка «Расписание» (просмотр одного класса): перенос
-BuildSingleClassView из ViewScheduleControl.cs.
+BuildSingleClassView из ViewScheduleControl.cs, с фильтрами по дню и
+учителю.
 
-Режим «Все классы» и фильтры (учитель/день/ступень/чётность) и поиск —
-следующими коммитами поверх этого же грида и делегата.
+Режим «Все классы», фильтр по ступени/чётности и поиск — следующими
+коммитами поверх этого же грида и делегата.
 """
 
 from __future__ import annotations
@@ -41,9 +42,22 @@ class ScheduleViewTab(QWidget):
         self._class_combo = QComboBox()
         self._class_combo.currentIndexChanged.connect(self._rebuild_grid)
 
+        self._day_combo = QComboBox()
+        self._day_combo.addItem("Все дни", None)
+        for i, name in enumerate(_DAY_NAMES, start=1):
+            self._day_combo.addItem(name, i)
+        self._day_combo.currentIndexChanged.connect(self._rebuild_grid)
+
+        self._teacher_combo = QComboBox()
+        self._teacher_combo.currentIndexChanged.connect(self._rebuild_grid)
+
         filters_row = QHBoxLayout()
         filters_row.addWidget(QLabel("Класс:"))
         filters_row.addWidget(self._class_combo)
+        filters_row.addWidget(QLabel("День:"))
+        filters_row.addWidget(self._day_combo)
+        filters_row.addWidget(QLabel("Учитель:"))
+        filters_row.addWidget(self._teacher_combo)
         filters_row.addStretch()
 
         self._table = QTableWidget(_LESSON_COUNT, len(_DAY_NAMES))
@@ -64,6 +78,7 @@ class ScheduleViewTab(QWidget):
 
     def reload(self) -> None:
         self._reload_classes()
+        self._reload_teachers()
         self._rebuild_grid()
 
     def _reload_classes(self) -> None:
@@ -78,11 +93,27 @@ class ScheduleViewTab(QWidget):
                 self._class_combo.setCurrentIndex(index)
         self._class_combo.blockSignals(False)
 
+    def _reload_teachers(self) -> None:
+        current_id = self._teacher_combo.currentData()
+        self._teacher_combo.blockSignals(True)
+        self._teacher_combo.clear()
+        self._teacher_combo.addItem("Все учителя", None)
+        for teacher in references.list_teachers(self._db):
+            self._teacher_combo.addItem(teacher.full_name, teacher.id)
+        if current_id is not None:
+            index = self._teacher_combo.findData(current_id)
+            if index >= 0:
+                self._teacher_combo.setCurrentIndex(index)
+        self._teacher_combo.blockSignals(False)
+
     def _rebuild_grid(self) -> None:
         self._table.clearContents()
         class_id = self._class_combo.currentData()
         if class_id is None:
             return
+
+        day_filter = self._day_combo.currentData()
+        teacher_filter = self._teacher_combo.currentData()
 
         rows = schedule.get_class_schedule(self._db, class_id)
         conflict_slots = {
@@ -92,6 +123,10 @@ class ScheduleViewTab(QWidget):
 
         slots: dict[tuple[int, int], list[ScheduleCellEntry]] = defaultdict(list)
         for lesson in rows:
+            if day_filter is not None and lesson["day_of_week_id"] != day_filter:
+                continue
+            if teacher_filter is not None and lesson["teacher_id"] != teacher_filter:
+                continue
             key = (lesson["day_of_week_id"], lesson["lesson_number"])
             slots[key].append(
                 ScheduleCellEntry(
