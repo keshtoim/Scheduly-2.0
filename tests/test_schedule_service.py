@@ -225,3 +225,15 @@ def test_find_conflicting_lesson_returns_the_other_side(db: Database) -> None:
 def test_find_conflicting_lesson_none_when_no_conflict(db: Database) -> None:
     lesson = db.query_one("SELECT id FROM schedule LIMIT 1")
     assert svc.find_conflicting_lesson(db, lesson["id"]) is None
+
+
+def test_get_all_conflict_slots_empty_for_clean_seed(db: Database) -> None:
+    assert svc.get_all_conflict_slots(db) == set()
+
+
+def test_get_all_conflict_slots_finds_synthetic_conflict(db: Database) -> None:
+    schedule_id_a, _ = _make_teacher_conflict(db)
+    lesson = db.query_one(
+        "SELECT day_of_week_id, lesson_number_id FROM schedule WHERE id = ?", (schedule_id_a,)
+    )
+    assert (lesson["day_of_week_id"], lesson["lesson_number_id"]) in svc.get_all_conflict_slots(db)

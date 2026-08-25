@@ -1,15 +1,21 @@
-"""Вкладка «Расписание» (просмотр одного класса): перенос
-BuildSingleClassView из ViewScheduleControl.cs, с фильтрами по дню и
-учителю.
+"""Вкладка «Расписание»: перенос ViewScheduleControl.cs.
 
-Режим «Все классы», фильтр по ступени/чётности и поиск — следующими
-коммитами поверх этого же грида и делегата.
+Выбор «Все классы» в списке классов переключает сетку из
+BuildSingleClassView (8 уроков × дни, один класс) в BuildAllClassesView
+(класс + урок × дни, по 8 строк на класс, с фильтром по ступени
+обучения, который сужает список классов). Фильтр по дню в обоих
+режимах не просто прячет столбцы, а действительно убирает их — как и
+в оригинале.
+
+Фильтр по чётности недели, поиск с подсветкой и экспорт в Excel —
+следующими коммитами поверх этой же сетки.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -32,6 +38,14 @@ from scheduly.ui.widgets.schedule_cell_delegate import (
 
 _DAY_NAMES = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница"]
 _LESSON_COUNT = 8
+_ALL_CLASSES_LABEL = "Все классы"
+
+_LEVELS = ["Все ступени", "Начальная школа (1–4)", "Основная школа (5–9)", "Средняя школа (10–11)"]
+_LEVEL_RANGES: list[tuple[int, int] | None] = [None, (1, 4), (5, 9), (10, 11)]
+
+_CLASS_LABEL_BG = QColor(40, 55, 80)
+_BLOCK_BG_EVEN = QColor(35, 35, 40)
+_BLOCK_BG_ODD = QColor(28, 28, 32)
 
 
 class ScheduleViewTab(QWidget):
@@ -41,6 +55,10 @@ class ScheduleViewTab(QWidget):
 
         self._class_combo = QComboBox()
         self._class_combo.currentIndexChanged.connect(self._rebuild_grid)
+
+        self._level_combo = QComboBox()
+        self._level_combo.addItems(_LEVELS)
+        self._level_combo.currentIndexChanged.connect(self._rebuild_grid)
 
         self._day_combo = QComboBox()
         self._day_combo.addItem("Все дни", None)
@@ -54,21 +72,19 @@ class ScheduleViewTab(QWidget):
         filters_row = QHBoxLayout()
         filters_row.addWidget(QLabel("Класс:"))
         filters_row.addWidget(self._class_combo)
+        filters_row.addWidget(QLabel("Ступень:"))
+        filters_row.addWidget(self._level_combo)
         filters_row.addWidget(QLabel("День:"))
         filters_row.addWidget(self._day_combo)
         filters_row.addWidget(QLabel("Учитель:"))
         filters_row.addWidget(self._teacher_combo)
         filters_row.addStretch()
 
-        self._table = QTableWidget(_LESSON_COUNT, len(_DAY_NAMES))
-        self._table.setHorizontalHeaderLabels(_DAY_NAMES)
-        self._table.setVerticalHeaderLabels([str(n) for n in range(1, _LESSON_COUNT + 1)])
+        self._table = QTableWidget()
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setItemDelegate(ScheduleCellDelegate())
-        for row in range(_LESSON_COUNT):
-            self._table.setRowHeight(row, 64)
 
         layout = QVBoxLayout(self)
         layout.addLayout(filters_row)
@@ -85,12 +101,11 @@ class ScheduleViewTab(QWidget):
         current_id = self._class_combo.currentData()
         self._class_combo.blockSignals(True)
         self._class_combo.clear()
+        self._class_combo.addItem(_ALL_CLASSES_LABEL, None)
         for row in references.list_classes(self._db):
             self._class_combo.addItem(row["class_name"], row["id"])
-        if current_id is not None:
-            index = self._class_combo.findData(current_id)
-            if index >= 0:
-                self._class_combo.setCurrentIndex(index)
+        index = self._class_combo.findData(current_id)
+        self._class_combo.setCurrentIndex(index if index >= 0 else 0)
         self._class_combo.blockSignals(False)
 
     def _reload_teachers(self) -> None:
@@ -106,24 +121,37 @@ class ScheduleViewTab(QWidget):
                 self._teacher_combo.setCurrentIndex(index)
         self._teacher_combo.blockSignals(False)
 
+    def _visible_days(self) -> list[int]:
+        day_filter = self._day_combo.currentData()
+        return [day_filter] if day_filter is not None else list(range(1, 6))
+
     def _rebuild_grid(self) -> None:
-        self._table.clearContents()
         class_id = self._class_combo.currentData()
         if class_id is None:
-            return
+            self._rebuild_all_classes_grid()
+        else:
+            self._rebuild_single_class_grid(class_id)
 
-        day_filter = self._day_combo.currentData()
+    def _rebuild_single_class_grid(self, class_id: int) -> None:
+        days = self._visible_days()
+        self._table.clear()
+        self._table.setRowCount(_LESSON_COUNT)
+        self._table.setColumnCount(len(days))
+        self._table.setHorizontalHeaderLabels([_DAY_NAMES[d - 1] for d in days])
+        self._table.setVerticalHeaderLabels([str(n) for n in range(1, _LESSON_COUNT + 1)])
+        self._table.verticalHeader().setVisible(True)
+        for row in range(_LESSON_COUNT):
+            self._table.setRowHeight(row, 64)
+
         teacher_filter = self._teacher_combo.currentData()
-
         rows = schedule.get_class_schedule(self._db, class_id)
         conflict_slots = {
-            (c["day_of_week_id"], c["lesson_number"])
-            for c in schedule.get_class_conflicts(self._db, class_id)
+            (c["day_of_week_id"], c["lesson_number"]) for c in schedule.get_class_conflicts(self._db, class_id)
         }
 
         slots: dict[tuple[int, int], list[ScheduleCellEntry]] = defaultdict(list)
         for lesson in rows:
-            if day_filter is not None and lesson["day_of_week_id"] != day_filter:
+            if lesson["day_of_week_id"] not in days:
                 continue
             if teacher_filter is not None and lesson["teacher_id"] != teacher_filter:
                 continue
@@ -139,10 +167,75 @@ class ScheduleViewTab(QWidget):
         for (day_id, lesson_number), entries in slots.items():
             item = QTableWidgetItem()
             item.setData(ENTRIES_ROLE, entries)
-            self._table.setItem(lesson_number - 1, day_id - 1, item)
+            self._table.setItem(lesson_number - 1, days.index(day_id), item)
+
+    def _rebuild_all_classes_grid(self) -> None:
+        days = self._visible_days()
+        level_range = _LEVEL_RANGES[self._level_combo.currentIndex()]
+        classes = [
+            c for c in references.list_classes(self._db)
+            if level_range is None or level_range[0] <= c["grade"] <= level_range[1]
+        ]
+
+        self._table.clear()
+        column_count = 2 + len(days)
+        self._table.setColumnCount(column_count)
+        self._table.setHorizontalHeaderLabels(["Класс", "Ур."] + [_DAY_NAMES[d - 1] for d in days])
+        self._table.setRowCount(len(classes) * _LESSON_COUNT)
+        self._table.verticalHeader().setVisible(False)
+
+        teacher_filter = self._teacher_combo.currentData()
+        conflict_slots = schedule.get_all_conflict_slots(self._db)
+        bold_font = QFont()
+        bold_font.setBold(True)
+
+        for class_index, class_row in enumerate(classes):
+            start = class_index * _LESSON_COUNT
+            block_bg = _BLOCK_BG_EVEN if class_index % 2 == 0 else _BLOCK_BG_ODD
+
+            for lesson_number in range(1, _LESSON_COUNT + 1):
+                row = start + lesson_number - 1
+                self._table.setRowHeight(row, 46)
+
+                class_item = QTableWidgetItem(class_row["class_name"] if lesson_number == 1 else "")
+                class_item.setBackground(_CLASS_LABEL_BG)
+                class_item.setFont(bold_font)
+                self._table.setItem(row, 0, class_item)
+
+                lesson_item = QTableWidgetItem(str(lesson_number))
+                self._table.setItem(row, 1, lesson_item)
+
+                for day_offset, _day_id in enumerate(days):
+                    day_item = QTableWidgetItem()
+                    day_item.setBackground(block_bg)
+                    self._table.setItem(row, 2 + day_offset, day_item)
+
+            lessons = schedule.get_class_schedule(self._db, class_row["id"])
+            for lesson in lessons:
+                if lesson["day_of_week_id"] not in days:
+                    continue
+                if teacher_filter is not None and lesson["teacher_id"] != teacher_filter:
+                    continue
+                row = start + lesson["lesson_number"] - 1
+                col = 2 + days.index(lesson["day_of_week_id"])
+                key = (lesson["day_of_week_id"], lesson["lesson_number"])
+                existing = self._table.item(row, col).data(ENTRIES_ROLE) or []
+                entries = [
+                    *existing,
+                    ScheduleCellEntry(
+                        text=_format_lesson(lesson, compact=True),
+                        week_parity=lesson["week_parity"],
+                        is_conflict=key in conflict_slots,
+                    ),
+                ]
+                item = QTableWidgetItem()
+                item.setData(ENTRIES_ROLE, entries)
+                self._table.setItem(row, col, item)
 
 
-def _format_lesson(lesson) -> str:
+def _format_lesson(lesson, *, compact: bool = False) -> str:
     prefix = f"{lesson['week_parity_label']}{lesson['subgroup_label']}".strip()
     subject_line = f"{prefix} {lesson['subject_name']}" if prefix else lesson["subject_name"]
+    if compact:
+        return f"{subject_line}\n{lesson['teacher_full_name']}/{lesson['classroom_number']}"
     return f"{subject_line}\n{lesson['teacher_full_name']}\nКаб. {lesson['classroom_number']}"

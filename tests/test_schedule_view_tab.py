@@ -4,13 +4,23 @@ from scheduly.ui.widgets.schedule_cell_delegate import ENTRIES_ROLE
 from scheduly.ui.widgets.schedule_view_tab import ScheduleViewTab
 
 
-def test_loads_all_classes_from_seed(qapp, db: Database) -> None:
+def test_loads_all_classes_from_seed_plus_all_classes_option(qapp, db: Database) -> None:
     tab = ScheduleViewTab(db)
-    assert tab._class_combo.count() == db.scalar("SELECT COUNT(*) FROM classes")
+    assert tab._class_combo.count() == db.scalar("SELECT COUNT(*) FROM classes") + 1
+
+
+def test_defaults_to_all_classes_mode(qapp, db: Database) -> None:
+    """Как и в оригинале (InsertAt(allC, 0) + DataSource делает первым
+    выбранным элементом «Все классы»), вкладка при открытии показывает
+    сразу все классы, а не первый по алфавиту."""
+    tab = ScheduleViewTab(db)
+    assert tab._class_combo.currentIndex() == 0
+    assert tab._class_combo.currentData() is None
 
 
 def test_grid_shows_real_lesson_in_correct_slot(qapp, db: Database) -> None:
     tab = ScheduleViewTab(db)
+    tab._class_combo.setCurrentIndex(1)
     class_id = tab._class_combo.currentData()
 
     lesson = db.query_one(
@@ -31,10 +41,13 @@ def test_grid_shows_real_lesson_in_correct_slot(qapp, db: Database) -> None:
 
 def test_switching_class_rebuilds_grid(qapp, db: Database) -> None:
     tab = ScheduleViewTab(db)
-    first_class_id = tab._class_combo.currentData()
     tab._class_combo.setCurrentIndex(1)
+    first_class_id = tab._class_combo.currentData()
+    tab._class_combo.setCurrentIndex(2)
     second_class_id = tab._class_combo.currentData()
     assert second_class_id != first_class_id
+    assert first_class_id is not None
+    assert second_class_id is not None
 
     for row in range(8):
         for col in range(5):
