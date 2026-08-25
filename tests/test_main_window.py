@@ -52,3 +52,30 @@ def test_status_bar_shows_user_and_role(qapp, db: Database) -> None:
     message = window.statusBar().currentMessage()
     assert admin.display_name in message
     assert admin.role_name in message
+
+
+def test_teacher_sees_but_cannot_use_edit_tabs(qapp, db: Database) -> None:
+    row = db.query_one("SELECT username FROM users WHERE role_id = ? LIMIT 1", (RoleId.TEACHER,))
+    teacher = _login(db, row["username"])
+    window = MainWindow(teacher, db)
+    tabs = window.centralWidget()
+    labels = [tabs.tabText(i) for i in range(tabs.count())]
+
+    assert labels == ["Расписание", "Составление", "Нагрузка", "Справочники"]
+    assert tabs.isTabEnabled(labels.index("Расписание"))
+    assert not tabs.isTabEnabled(labels.index("Составление"))
+    assert not tabs.isTabEnabled(labels.index("Нагрузка"))
+    assert not tabs.isTabEnabled(labels.index("Справочники"))
+
+
+def test_admin_and_deputy_have_all_edit_tabs_enabled(qapp, db: Database) -> None:
+    for username in ("kovaleva", db.query_one(
+        "SELECT username FROM users WHERE role_id = ? LIMIT 1", (RoleId.DEPUTY_DIRECTOR,)
+    )["username"]):
+        user = _login(db, username)
+        window = MainWindow(user, db)
+        tabs = window.centralWidget()
+        for i in range(tabs.count()):
+            if tabs.tabText(i) == "Пользователи":
+                continue
+            assert tabs.isTabEnabled(i), f"{tabs.tabText(i)} should be enabled for {username}"
