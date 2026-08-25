@@ -1,0 +1,181 @@
+"""Диалог импорта нагрузки из Excel: перенос ImportWorkloadForm.cs (UI
+поверх уже готового и протестированного scheduly.services.excel_import).
+
+«Открыть .xlsx» парсит и валидирует файл целиком, окрашивая
+предпросмотр по статусу строки (готово/дубль/ошибка) — импортируются
+только зелёные («ok») строки. Диалог закрывается (Accepted) только
+если реально что-то импортировано — так же, как в оригинале
+(DialogResult = OK выставляется лишь при imported > 0), чтобы можно
+было поправить файл и попробовать открыть заново, не закрывая окно.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from scheduly.db.connection import Database
+from scheduly.services import excel_import
+from scheduly.services.excel_import import ImportRow
+
+_COLUMNS = ["#", "Класс", "Предмет", "Сложн.", "Учитель", "Часов", "Подгр.", "Статус"]
+
+_ROW_COLORS: dict[str, tuple[QColor, QColor]] = {
+    "ok": (QColor("#F0FFF0"), QColor("#006400")),  # Honeydew / DarkGreen
+    "duplicate": (QColor("#FFFFE0"), QColor("#B8860B")),  # LightYellow / DarkGoldenrod
+    "error": (QColor("#FFE4E1"), QColor("#DC143C")),  # MistyRose / Crimson
+    "imported": (QColor("#F0FFF0"), QColor("#006400")),
+}
+
+
+class ImportWorkloadDialog(QDialog):
+    def __init__(self, db: Database, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._db = db
+        self._rows: list[ImportRow] = []
+
+        self.setWindowTitle("Импорт нагрузки из Excel")
+        self.resize(760, 480)
+
+        open_button = QPushButton("Открыть .xlsx")
+        open_button.clicked.connect(self._on_open_clicked)
+        template_button = QPushButton("Скачать шаблон")
+        template_button.clicked.connect(self._on_template_clicked)
+        self._path_label = QLabel()
+
+        top_row = QHBoxLayout()
+        top_row.addWidget(open_button)
+        top_row.addWidget(template_button)
+        top_row.addWidget(self._path_label)
+        top_row.addStretch()
+
+        self._table = QTableWidget(0, len(_COLUMNS))
+        self._table.setHorizontalHeaderLabels(_COLUMNS)
+        self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+
+        self._status_label = QLabel()
+
+        self._import_button = QPushButton()
+        self._import_button.clicked.connect(self._on_import_clicked)
+        close_button = QPushButton("Закрыть")
+        close_button.clicked.connect(self.reject)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.addWidget(self._status_label)
+        bottom_row.addStretch()
+        bottom_row.addWidget(self._import_button)
+        bottom_row.addWidget(close_button)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(top_row)
+        layout.addWidget(self._table)
+        layout.addLayout(bottom_row)
+
+        self._update_status()
+
+    def _on_open_clicked(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Выберите файл нагрузки", "", "Excel файл (*.xlsx)"
+        )
+        if not path:
+            return
+        self.load_file(path)
+
+    def load_file(self, path: str) -> None:
+        self._path_label.setText(path)
+        try:
+            self._rows = excel_import.parse_file(self._db, path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка чтения файла:\n{exc}")
+            return
+        self._build_preview()
+        self._update_status()
+
+    def _build_preview(self) -> None:
+        self._table.setRowCount(len(self._rows))
+        for row_index, row in enumerate(self._rows):
+            self._set_preview_row(row_index, row)
+
+    def _set_preview_row(self, row_index: int, row: ImportRow) -> None:
+        values = [
+            str(row.line_number),
+            row.raw_class,
+            row.raw_subject,
+            row.raw_difficulty,
+            row.raw_teacher,
+            row.raw_hours,
+            row.raw_subgroup or "—",
+            row.status_text,
+        ]
+        bg, fg = _ROW_COLORS.get(row.status, (None, None))
+        for col, value in enumerate(values):
+            item = QTableWidgetItem(value)
+            if bg is not None:
+                item.setBackground(bg)
+                item.setForeground(fg)
+            self._table.setItem(row_index, col, item)
+
+    def _update_status(self) -> None:
+        if not self._rows:
+            self._status_label.setText("Откройте .xlsx файл для предпросмотра")
+        else:
+            ok_count = sum(1 for r in self._rows if r.status == "ok")
+            dup_count = sum(1 for r in self._rows if r.status == "duplicate")
+            err_count = sum(1 for r in self._rows if r.status == "error")
+            self._status_label.setText(
+                f"Всего строк: {len(self._rows)}    ✓ Готово: {ok_count}    "
+                f"⊘ Дублей: {dup_count}    ✗ Ошибок: {err_count}"
+            )
+
+        ok_count = sum(1 for r in self._rows if r.status == "ok")
+        self._import_button.setEnabled(ok_count > 0)
+        self._import_button.setText(
+            f"▶  Импортировать {ok_count} строк" if ok_count > 0 else "▶  Нет строк для импорта"
+        )
+
+    def _on_import_clicked(self) -> None:
+        if not any(r.status == "ok" for r in self._rows):
+            return
+
+        imported, skipped = excel_import.import_rows(self._db, self._rows)
+
+        self._build_preview()
+        self._update_status()
+
+        message = f"Импорт завершён.\nДобавлено записей: {imported}"
+        if skipped > 0:
+            message += f"\nПропущено (ошибок): {skipped}"
+        QMessageBox.information(self, "Готово", message)
+
+        if imported > 0:
+            self.accept()
+
+    def _on_template_clicked(self) -> None:
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "Сохранить шаблон", "шаблон_нагрузки.xlsx", "Excel файл (*.xlsx)"
+        )
+        if not path:
+            return
+        try:
+            excel_import.create_template(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка сохранения:\n{exc}")
+            return
+        QMessageBox.information(self, "Готово", f"Шаблон сохранён:\n{path}")
