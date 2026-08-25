@@ -136,3 +136,54 @@ def test_resolve_workload_id_creates_when_missing(db: Database) -> None:
     row = db.query_one("SELECT * FROM workload WHERE id = ?", (resolved,))
     assert row["hours_per_week"] == 1
     assert row["subgroup"] is None
+
+
+def test_list_workload_matches_seed_count_and_ordering(db: Database) -> None:
+    rows = svc.list_workload(db)
+    assert len(rows) == db.scalar("SELECT COUNT(*) FROM workload")
+    grades = [row["grade"] for row in rows]
+    assert grades == sorted(grades)
+
+
+def test_get_workload_details_returns_raw_fields(db: Database) -> None:
+    existing = db.query_one("SELECT * FROM workload LIMIT 1")
+    details = svc.get_workload_details(db, existing["id"])
+    assert details["teacher_id"] == existing["teacher_id"]
+    assert details["class_id"] == existing["class_id"]
+    assert details["subject_by_grade_id"] == existing["subject_by_grade_id"]
+    assert details["hours_per_week"] == existing["hours_per_week"]
+
+
+def test_get_workload_details_unknown_id_returns_none(db: Database) -> None:
+    assert svc.get_workload_details(db, 999_999) is None
+
+
+def test_suggest_teacher_for_subject_returns_most_frequent(db: Database) -> None:
+    subject_by_grade_id = db.scalar(
+        """
+        SELECT subject_by_grade_id FROM workload
+        GROUP BY subject_by_grade_id
+        ORDER BY COUNT(*) DESC
+        LIMIT 1
+        """
+    )
+    expected_teacher = db.scalar(
+        """
+        SELECT teacher_id FROM workload
+        WHERE subject_by_grade_id = ?
+        GROUP BY teacher_id
+        ORDER BY COUNT(*) DESC
+        LIMIT 1
+        """,
+        (subject_by_grade_id,),
+    )
+    assert svc.suggest_teacher_for_subject(db, subject_by_grade_id) == expected_teacher
+
+
+def test_suggest_teacher_for_subject_none_when_unused(db: Database) -> None:
+    unused = db.scalar(
+        "SELECT id FROM subjects_by_grade WHERE id NOT IN (SELECT subject_by_grade_id FROM workload)"
+    )
+    if unused is None:
+        pytest.skip("в seed-данных нет предмета-по-параллели без нагрузки")
+    assert svc.suggest_teacher_for_subject(db, unused) is None
