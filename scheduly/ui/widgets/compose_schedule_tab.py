@@ -3,9 +3,10 @@ FillGridFromDb из ComposeScheduleControl.cs.
 
 Список классов слева, сетка 8 уроков × 5 дней справа + строка
 суммарной сложности дня по СанПиН, переключатель чётности недели
-(обе/нечётная/чётная). Клик по ячейке для добавления/редактирования
-урока, многоурочные слоты и диалог конфликта — следующими коммитами
-поверх этой же сетки.
+(обе/нечётная/чётная). Клик по пустой ячейке или по слоту с одним
+уроком открывает CellEditDialog; слоты с несколькими уроками
+(подгруппы/чётность) и диалог выбора при конфликте — следующим
+коммитом поверх этой же сетки.
 """
 
 from __future__ import annotations
@@ -82,9 +83,12 @@ class ComposeScheduleTab(QWidget):
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setItemDelegate(ScheduleCellDelegate())
+        self._table.cellClicked.connect(self._on_cell_clicked)
         for row in range(_LESSON_COUNT):
             self._table.setRowHeight(row, 64)
         self._table.setRowHeight(_DIFF_ROW, 28)
+
+        self._slot_lessons: dict[tuple[int, int], list] = {}
 
         right_column = QVBoxLayout()
         right_column.addLayout(week_row)
@@ -138,6 +142,7 @@ class ComposeScheduleTab(QWidget):
 
     def _rebuild_grid(self) -> None:
         self._table.clearContents()
+        self._slot_lessons = {}
         class_id = self._current_class_id()
         if class_id is None:
             self._clear_empty_slots()
@@ -153,8 +158,10 @@ class ComposeScheduleTab(QWidget):
         }
 
         slots: dict[tuple[int, int], list[ScheduleCellEntry]] = defaultdict(list)
+        self._slot_lessons = defaultdict(list)
         for lesson in rows:
             key = (lesson["day_of_week_id"], lesson["lesson_number"])
+            self._slot_lessons[key].append(lesson)
             slots[key].append(
                 ScheduleCellEntry(
                     text=_format_lesson(lesson, self._week_view),
@@ -201,6 +208,37 @@ class ComposeScheduleTab(QWidget):
             item.setToolTip(_difficulty_tooltip(total))
             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self._table.setItem(_DIFF_ROW, day_id - 1, item)
+
+    def _on_cell_clicked(self, row: int, col: int) -> None:
+        if row == _DIFF_ROW:
+            return
+        class_id = self._current_class_id()
+        if class_id is None:
+            return
+
+        day_id = col + 1
+        lesson_number = row + 1
+        lessons = self._slot_lessons.get((day_id, lesson_number), [])
+
+        from scheduly.ui.dialogs.cell_edit_dialog import CellEditDialog
+
+        if len(lessons) == 0:
+            dialog = CellEditDialog(
+                self._db, class_id=class_id, day_of_week_id=day_id, lesson_number=lesson_number, parent=self
+            )
+        elif len(lessons) == 1:
+            dialog = CellEditDialog(
+                self._db, class_id=class_id, day_of_week_id=day_id, lesson_number=lesson_number,
+                existing=lessons[0], parent=self,
+            )
+        else:
+            # Несколько уроков в слоте (подгруппы/чётность) — выбор через
+            # контекстное меню появится следующим коммитом; пока клик по
+            # такому слоту ничего не делает, как и по строке сложности.
+            return
+
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self._rebuild_grid()
 
 
 def _format_lesson(lesson, week_view: WeekParity) -> str:
