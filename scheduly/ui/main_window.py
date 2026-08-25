@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 
 from scheduly.auth import AuthenticatedUser
 from scheduly.db.connection import Database
+from scheduly.ui.widgets.compose_schedule_tab import ComposeScheduleTab
 from scheduly.ui.widgets.references_widget import ReferencesWidget
 from scheduly.ui.widgets.schedule_view_tab import ScheduleViewTab
 
@@ -34,7 +35,7 @@ class MainWindow(QMainWindow):
 
         tabs = QTabWidget()
         tabs.addTab(ScheduleViewTab(db), "Расписание")
-        tabs.addTab(_placeholder("Вкладка «Составление» в разработке."), "Составление")
+        tabs.addTab(ComposeScheduleTab(db), "Составление")
         tabs.addTab(_placeholder("Вкладка «Нагрузка» в разработке."), "Нагрузка")
         tabs.addTab(ReferencesWidget(db), "Справочники")
         if user.can_manage_users:
