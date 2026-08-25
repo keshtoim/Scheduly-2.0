@@ -12,3 +12,11 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["scheduly*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Тесты UI иногда по ошибке открывают немоканый модальный Qt-диалог —
+# в headless-режиме он блокируется навсегда в ожидании клика, которого
+# не будет. Жёсткий таймаут превращает такое зависание в понятный
+# упавший тест вместо бесконечного CI-прогона.
+timeout = 30
