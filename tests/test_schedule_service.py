@@ -79,3 +79,81 @@ def test_get_class_schedule_matches_seed_count(db: Database) -> None:
 def test_get_class_conflicts_empty_for_clean_seed(db: Database) -> None:
     class_id = db.scalar("SELECT class_id FROM workload WHERE id = 1")
     assert svc.get_class_conflicts(db, class_id) == []
+
+
+def test_busy_teacher_ids_finds_occupied_slot(db: Database) -> None:
+    lesson = db.query_one("SELECT * FROM schedule_view LIMIT 1")
+    busy = svc.busy_teacher_ids(db, lesson["day_of_week_id"], lesson["lesson_number"])
+    assert lesson["teacher_id"] in busy
+
+
+def test_busy_teacher_ids_excludes_given_schedule_id(db: Database) -> None:
+    lesson = db.query_one("SELECT * FROM schedule_view LIMIT 1")
+    busy = svc.busy_teacher_ids(
+        db, lesson["day_of_week_id"], lesson["lesson_number"], exclude_schedule_id=lesson["schedule_id"]
+    )
+    # Учитель мог быть занят в этот слот и другой (не исключённой) записью
+    # расписания — сверяем именно с этим, а не жёстко ждём пустое множество.
+    remaining = db.scalar(
+        "SELECT COUNT(*) FROM schedule_view WHERE day_of_week_id = ? AND lesson_number = ? "
+        "AND teacher_id = ? AND schedule_id <> ?",
+        (lesson["day_of_week_id"], lesson["lesson_number"], lesson["teacher_id"], lesson["schedule_id"]),
+    )
+    assert (lesson["teacher_id"] in busy) == (remaining > 0)
+
+
+def test_busy_classroom_ids_finds_occupied_slot(db: Database) -> None:
+    lesson = db.query_one("SELECT * FROM schedule_view LIMIT 1")
+    busy = svc.busy_classroom_ids(db, lesson["day_of_week_id"], lesson["lesson_number_id"])
+    assert lesson["classroom_id"] in busy
+
+
+def test_teacher_conflict_description_none_when_excluding_self(db: Database) -> None:
+    from scheduly.models import WeekParity
+
+    lesson = db.query_one("SELECT * FROM schedule_view LIMIT 1")
+    message = svc.teacher_conflict_description(
+        db,
+        teacher_id=lesson["teacher_id"],
+        day_of_week_id=lesson["day_of_week_id"],
+        lesson_number=lesson["lesson_number"],
+        week_parity=WeekParity.EVERY,
+        exclude_schedule_id=lesson["schedule_id"],
+    )
+    assert message is None
+
+
+def test_teacher_conflict_description_reports_busy_teacher(db: Database) -> None:
+    from scheduly.models import WeekParity
+
+    lesson = db.query_one("SELECT * FROM schedule_view LIMIT 1")
+    message = svc.teacher_conflict_description(
+        db,
+        teacher_id=lesson["teacher_id"],
+        day_of_week_id=lesson["day_of_week_id"],
+        lesson_number=lesson["lesson_number"],
+        week_parity=WeekParity.EVERY,
+    )
+    assert message == "Учитель уже ведёт другой урок в это время."
+
+
+def test_count_lessons_on_day_matches_manual_count(db: Database) -> None:
+    class_id = db.scalar("SELECT class_id FROM workload LIMIT 1")
+    day_id = db.scalar(
+        "SELECT day_of_week_id FROM schedule_view WHERE class_id = ? LIMIT 1", (class_id,)
+    )
+    expected = db.scalar(
+        "SELECT COUNT(*) FROM schedule s JOIN workload w ON s.workload_id = w.id "
+        "WHERE w.class_id = ? AND s.day_of_week_id = ?",
+        (class_id, day_id),
+    )
+    assert svc.count_lessons_on_day(db, class_id, day_id) == expected
+
+
+def test_count_lessons_on_day_excludes_given_schedule_id(db: Database) -> None:
+    lesson = db.query_one("SELECT * FROM schedule_view LIMIT 1")
+    without_self = svc.count_lessons_on_day(
+        db, lesson["class_id"], lesson["day_of_week_id"], exclude_schedule_id=lesson["schedule_id"]
+    )
+    with_self = svc.count_lessons_on_day(db, lesson["class_id"], lesson["day_of_week_id"])
+    assert without_self == with_self - 1

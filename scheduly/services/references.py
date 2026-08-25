@@ -363,6 +363,21 @@ def list_classes(db: Database) -> list[sqlite3.Row]:
     return db.query(_CLASSES_QUERY)
 
 
+def get_class_name(db: Database, class_id: int) -> str | None:
+    """Отображаемое имя класса (например, «5А») по его id."""
+    row = db.query_one(
+        """
+        SELECT CAST(gl.grade AS TEXT) || cll.letter AS class_name
+        FROM classes cl
+        JOIN grade_levels gl   ON cl.grade_level_id = gl.id
+        JOIN class_letters cll ON cl.letter_id      = cll.id
+        WHERE cl.id = ?
+        """,
+        (class_id,),
+    )
+    return row["class_name"] if row is not None else None
+
+
 def list_grade_levels(db: Database) -> list[GradeLevel]:
     rows = db.query("SELECT * FROM grade_levels ORDER BY grade")
     return [GradeLevel.from_row(row) for row in rows]

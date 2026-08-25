@@ -166,3 +166,71 @@ def get_class_conflicts(db: Database, class_id: int) -> list[sqlite3.Row]:
         """,
         (class_id,),
     )
+
+
+def busy_teacher_ids(
+    db: Database, day_of_week_id: int, lesson_number: int, exclude_schedule_id: int | None = None
+) -> set[int]:
+    """Учителя, уже занятые в этот день/урок (без учёта чётности недели —
+    как в LoadTeachers из CellEditForm.cs, простое совпадение слота)."""
+    rows = db.query(
+        """
+        SELECT DISTINCT teacher_id FROM schedule_view
+        WHERE day_of_week_id = ? AND lesson_number = ? AND schedule_id <> ?
+        """,
+        (day_of_week_id, lesson_number, exclude_schedule_id or -1),
+    )
+    return {row["teacher_id"] for row in rows}
+
+
+def busy_classroom_ids(
+    db: Database, day_of_week_id: int, lesson_number_id: int, exclude_schedule_id: int | None = None
+) -> set[int]:
+    """Кабинеты, уже занятые в этот день/урок — перенос LoadClassrooms."""
+    rows = db.query(
+        """
+        SELECT DISTINCT classroom_id FROM schedule
+        WHERE day_of_week_id = ? AND lesson_number_id = ? AND id <> ?
+        """,
+        (day_of_week_id, lesson_number_id, exclude_schedule_id or -1),
+    )
+    return {row["classroom_id"] for row in rows}
+
+
+def teacher_conflict_description(
+    db: Database,
+    *,
+    teacher_id: int,
+    day_of_week_id: int,
+    lesson_number: int,
+    week_parity: WeekParity,
+    exclude_schedule_id: int | None = None,
+) -> str | None:
+    """Мягкая проверка конфликта учителя при сохранении из CellEditForm
+    (перенос CheckTeacherConflict): возвращает описание, если занят, иначе
+    None. В отличие от add_lesson/update_lesson это не жёсткая блокировка —
+    вызывающий код решает, предупредить пользователя и дать право
+    продолжить, или отменить (как в оригинале)."""
+    busy = db.exists(
+        """
+        SELECT COUNT(*) FROM schedule_view
+        WHERE day_of_week_id = ? AND lesson_number = ? AND teacher_id = ?
+          AND (week_parity = 0 OR ? = 0 OR week_parity = ?)
+          AND schedule_id <> ?
+        """,
+        (day_of_week_id, lesson_number, teacher_id, int(week_parity), int(week_parity), exclude_schedule_id or -1),
+    )
+    return "Учитель уже ведёт другой урок в это время." if busy else None
+
+
+def count_lessons_on_day(db: Database, class_id: int, day_of_week_id: int, exclude_schedule_id: int | None = None) -> int:
+    """Сколько уроков уже стоит у класса в этот день — для проверки лимита
+    из CheckDayLimit (CellEditForm.cs)."""
+    return db.scalar(
+        """
+        SELECT COUNT(*) FROM schedule s
+        JOIN workload w ON s.workload_id = w.id
+        WHERE w.class_id = ? AND s.day_of_week_id = ? AND s.id <> ?
+        """,
+        (class_id, day_of_week_id, exclude_schedule_id or -1),
+    )
