@@ -35,3 +35,5 @@ Desktop.ini
 *.db
 *.sqlite
 *.sqlite3
+scheduly_settings.json
+scheduly_app_settings.json
