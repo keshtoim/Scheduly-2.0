@@ -79,3 +79,38 @@ def test_admin_and_deputy_have_all_edit_tabs_enabled(qapp, db: Database) -> None
             if tabs.tabText(i) == "Пользователи":
                 continue
             assert tabs.isTabEnabled(i), f"{tabs.tabText(i)} should be enabled for {username}"
+
+
+def test_can_edit_user_has_settings_toolbar_button(qapp, db: Database) -> None:
+    from PySide6.QtWidgets import QToolBar
+
+    admin = _login(db, "kovaleva")
+    window = MainWindow(admin, db)
+    toolbars = window.findChildren(QToolBar)
+    assert len(toolbars) == 1
+    assert [a.text() for a in toolbars[0].actions()] == ["⚙ Настройки"]
+
+
+def test_teacher_has_no_settings_toolbar(qapp, db: Database) -> None:
+    from PySide6.QtWidgets import QToolBar
+
+    teacher_row = db.query_one("SELECT username FROM users WHERE role_id = ? LIMIT 1", (RoleId.TEACHER,))
+    teacher = _login(db, teacher_row["username"])
+    window = MainWindow(teacher, db)
+    assert window.findChildren(QToolBar) == []
+
+
+def test_settings_button_opens_settings_dialog(qapp, db: Database) -> None:
+    from unittest.mock import patch
+
+    from PySide6.QtWidgets import QDialog
+
+    admin = _login(db, "kovaleva")
+    window = MainWindow(admin, db)
+
+    with patch("scheduly.ui.main_window.SettingsDialog") as mock_dialog:
+        mock_dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
+        window._on_settings_clicked()
+
+    mock_dialog.assert_called_once_with(db, parent=window)
+    mock_dialog.return_value.exec.assert_called_once()
