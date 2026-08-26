@@ -15,6 +15,9 @@ FillGridFromDb из ComposeScheduleControl.cs.
 на каждую запись напрямую (без похода в CellEditDialog ради удаления),
 «Добавить чередующийся предмет»/«Добавить ещё один урок» и, если слот
 конфликтный, — «Показать конфликт».
+
+Список классов слева можно скрыть кнопкой-стрелкой (тоже новое) —
+полезно на узком экране или когда нужна сетка пошире.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPushButton,
     QRadioButton,
     QTableWidget,
     QTableWidgetItem,
@@ -86,6 +90,14 @@ class ComposeScheduleTab(QWidget):
         self._class_list.setMaximumWidth(160)
         self._class_list.currentRowChanged.connect(self._on_class_changed)
 
+        # Список классов можно скрыть, если сетка нужна во всю ширину —
+        # кнопка-стрелка остаётся видимой в узкой полоске, чтобы список
+        # можно было вернуть обратно.
+        self._sidebar_toggle = QPushButton("◀")
+        self._sidebar_toggle.setFixedWidth(18)
+        self._sidebar_toggle.setToolTip("Скрыть список классов")
+        self._sidebar_toggle.clicked.connect(self._on_sidebar_toggle_clicked)
+
         self._radio_every = QRadioButton("Обе недели")
         self._radio_odd = QRadioButton("Нечётная")
         self._radio_even = QRadioButton("Чётная")
@@ -124,10 +136,17 @@ class ComposeScheduleTab(QWidget):
         right_column.addWidget(self._table)
 
         layout = QHBoxLayout(self)
+        layout.addWidget(self._sidebar_toggle)
         layout.addWidget(self._class_list)
         layout.addLayout(right_column)
 
         self.reload()
+
+    def _on_sidebar_toggle_clicked(self) -> None:
+        visible = not self._class_list.isVisible()
+        self._class_list.setVisible(visible)
+        self._sidebar_toggle.setText("◀" if visible else "▶")
+        self._sidebar_toggle.setToolTip("Скрыть список классов" if visible else "Показать список классов")
 
     def reload(self) -> None:
         self._reload_classes()
