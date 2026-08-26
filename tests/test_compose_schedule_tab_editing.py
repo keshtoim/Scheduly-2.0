@@ -152,9 +152,9 @@ def test_click_multi_entry_slot_opens_context_menu(qapp, db: Database) -> None:
 
     # QMenu.exec() — реальный Qt-биндинг, не перехватывается patch.object
     # (вызов уходит мимо Python-уровня диспетчеризации); поэтому мокаем
-    # свой собственный _build_multi_entry_menu, а не сам QMenu.
+    # свой собственный _build_context_menu, а не сам QMenu.
     with patch("scheduly.ui.dialogs.cell_edit_dialog.CellEditDialog") as mock_dialog, \
-         patch.object(ComposeScheduleTab, "_build_multi_entry_menu") as mock_build_menu:
+         patch.object(ComposeScheduleTab, "_build_context_menu") as mock_build_menu:
         tab._on_cell_clicked(7, 4)
 
     mock_dialog.assert_not_called()

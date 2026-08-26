@@ -3,14 +3,18 @@ FillGridFromDb из ComposeScheduleControl.cs.
 
 Список классов слева, сетка 8 уроков × 5 дней справа + строка
 суммарной сложности дня по СанПиН, переключатель чётности недели
-(обе/нечётная/чётная). Клик по ячейке:
+(обе/нечётная/чётная). Левый клик по ячейке:
   • пустой слот              -> CellEditDialog без existing (добавление);
   • один урок, без конфликта -> CellEditDialog с existing (правка);
   • один урок, конфликт      -> ConflictDialog (этот/другой/отмена)
                                   перед тем же CellEditDialog;
-  • несколько уроков в слоте -> контекстное меню (перенос
-                                  ShowMultiEntryMenu): выбрать, какой
-                                  редактировать, или добавить ещё один.
+  • несколько уроков в слоте -> контекстное меню.
+
+Правый клик — то же контекстное меню при любом числе уроков в слоте
+(новая возможность, которой в оригинале не было): «Изменить»/«Удалить»
+на каждую запись напрямую (без похода в CellEditDialog ради удаления),
+«Добавить чередующийся предмет»/«Добавить ещё один урок» и, если слот
+конфликтный, — «Показать конфликт».
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QRadioButton,
     QTableWidget,
     QTableWidgetItem,
@@ -105,6 +110,8 @@ class ComposeScheduleTab(QWidget):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setItemDelegate(ScheduleCellDelegate())
         self._table.cellClicked.connect(self._on_cell_clicked)
+        self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._table.customContextMenuRequested.connect(self._on_cell_context_menu)
         for row in range(_LESSON_COUNT):
             self._table.setRowHeight(row, 64)
         self._table.setRowHeight(_DIFF_ROW, 28)
@@ -252,7 +259,7 @@ class ComposeScheduleTab(QWidget):
         if len(lessons) > 1:
             from PySide6.QtGui import QCursor
 
-            menu = self._build_multi_entry_menu(class_id, day_id, lesson_number, lessons)
+            menu = self._build_context_menu(class_id, day_id, lesson_number, lessons)
             menu.exec(QCursor.pos())
             return
 
@@ -262,6 +269,21 @@ class ComposeScheduleTab(QWidget):
             return
 
         self._open_edit_dialog(class_id, day_id, lesson_number, existing=existing)
+
+    def _on_cell_context_menu(self, pos) -> None:
+        index = self._table.indexAt(pos)
+        if not index.isValid() or index.row() == _DIFF_ROW:
+            return
+        class_id = self._current_class_id()
+        if class_id is None:
+            return
+
+        day_id = index.column() + 1
+        lesson_number = index.row() + 1
+        lessons = self._slot_lessons.get((day_id, lesson_number), [])
+
+        menu = self._build_context_menu(class_id, day_id, lesson_number, lessons)
+        menu.exec(self._table.viewport().mapToGlobal(pos))
 
     def _open_edit_dialog(self, class_id: int, day_id: int, lesson_number: int, *, existing) -> None:
         from scheduly.ui.dialogs.cell_edit_dialog import CellEditDialog
@@ -296,31 +318,67 @@ class ComposeScheduleTab(QWidget):
 
         self._open_edit_dialog(class_id, day_id, lesson_number, existing=existing)
 
-    def _build_multi_entry_menu(self, class_id: int, day_id: int, lesson_number: int, lessons: list):
+    def _build_context_menu(self, class_id: int, day_id: int, lesson_number: int, lessons: list):
+        """Меню действий с ячейкой — общее для левого клика по
+        многоурочному слоту и правого клика по любой ячейке."""
         from PySide6.QtGui import QAction
         from PySide6.QtWidgets import QMenu
 
         menu = QMenu(self._table)
+
+        if not lessons:
+            add_action = QAction("➕ Добавить урок", menu)
+            add_action.triggered.connect(
+                lambda _checked=False: self._open_edit_dialog(class_id, day_id, lesson_number, existing=None)
+            )
+            menu.addAction(add_action)
+            return menu
+
         for lesson in lessons:
-            action = QAction(f"Изменить: {_entry_menu_label(lesson)}", menu)
-            action.triggered.connect(
+            label = _entry_menu_label(lesson)
+
+            edit_action = QAction(f"✎ Изменить: {label}", menu)
+            edit_action.triggered.connect(
                 lambda _checked=False, entry=lesson: self._open_edit_dialog(
                     class_id, day_id, lesson_number, existing=entry
                 )
             )
-            menu.addAction(action)
+            menu.addAction(edit_action)
+
+            delete_action = QAction(f"🗑 Удалить: {label}", menu)
+            delete_action.triggered.connect(
+                lambda _checked=False, entry=lesson: self._on_delete_entry_clicked(entry)
+            )
+            menu.addAction(delete_action)
 
         menu.addSeparator()
-        add_action = QAction("+ Добавить урок в этот слот", menu)
+        add_label = "➕ Добавить чередующийся предмет" if len(lessons) == 1 else "➕ Добавить ещё один урок в этот слот"
+        add_action = QAction(add_label, menu)
         add_action.triggered.connect(
             lambda _checked=False: self._open_edit_dialog(class_id, day_id, lesson_number, existing=None)
         )
         menu.addAction(add_action)
 
+        if len(lessons) == 1 and (day_id, lesson_number) in self._conflict_slots:
+            menu.addSeparator()
+            conflict_action = QAction("⚠ Показать конфликт", menu)
+            conflict_action.triggered.connect(
+                lambda _checked=False, entry=lessons[0]: self._handle_conflict_click(
+                    class_id, day_id, lesson_number, entry
+                )
+            )
+            menu.addAction(conflict_action)
+
         return menu
 
-        if dialog.exec() == dialog.DialogCode.Accepted:
-            self._rebuild_grid()
+    def _on_delete_entry_clicked(self, entry) -> None:
+        confirm = QMessageBox.question(
+            self, "Подтверждение", f"Удалить урок «{_entry_menu_label(entry)}»?"
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        schedule.delete_lesson(self._db, entry["schedule_id"])
+        self._rebuild_grid()
 
 
 def _format_lesson(lesson, week_view: WeekParity) -> str:
