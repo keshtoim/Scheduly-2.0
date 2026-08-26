@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from openpyxl import Workbook
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtWidgets import QDialog, QMessageBox, QProgressDialog
 
 from scheduly.db.connection import Database
 from scheduly.ui.dialogs.import_workload_dialog import ImportWorkloadDialog
@@ -184,6 +184,61 @@ def test_template_button_creates_file_and_shows_confirmation(qapp, db: Database,
 
     assert out_path.exists()
     info.assert_called_once()
+
+
+def test_make_progress_callback_advances_the_dialog(qapp, db: Database) -> None:
+    """Индикатор прогресса для больших файлов (parse_file/import_rows
+    получают on_progress построчно) — сам callback реально двигает
+    QProgressDialog, а не просто существует."""
+    dlg = ImportWorkloadDialog(db)
+
+    progress, on_progress = dlg._make_progress("Читаем файл...")
+    on_progress(1, 3)
+    assert (progress.value(), progress.maximum()) == (1, 3)
+    on_progress(3, 3)
+    assert (progress.value(), progress.maximum()) == (3, 3)
+    progress.close()
+
+
+def test_load_file_closes_progress_dialog_when_done(qapp, db: Database, tmp_path: Path) -> None:
+    seen: list[QProgressDialog] = []
+    original = ImportWorkloadDialog._make_progress
+
+    def spying_make_progress(self, label):
+        progress, on_progress = original(self, label)
+        seen.append(progress)
+        return progress, on_progress
+
+    path = _build_mixed_workbook(db, tmp_path)
+    dlg = ImportWorkloadDialog(db)
+
+    with patch.object(ImportWorkloadDialog, "_make_progress", spying_make_progress):
+        dlg.load_file(str(path))
+
+    assert len(seen) == 1
+    assert not seen[0].isVisible()
+
+
+def test_import_click_closes_progress_dialog_when_done(qapp, db: Database, tmp_path: Path) -> None:
+    seen: list[QProgressDialog] = []
+    original = ImportWorkloadDialog._make_progress
+
+    def spying_make_progress(self, label):
+        progress, on_progress = original(self, label)
+        seen.append(progress)
+        return progress, on_progress
+
+    path = _build_mixed_workbook(db, tmp_path)
+    dlg = ImportWorkloadDialog(db)
+    dlg.load_file(str(path))
+
+    with patch.object(ImportWorkloadDialog, "_make_progress", spying_make_progress), \
+         patch.object(QMessageBox, "information"):
+        dlg._on_import_clicked()
+
+    assert len(seen) == 1
+    assert not seen[0].isVisible()
+    assert dlg.result() == QDialog.DialogCode.Accepted
 
 
 def test_template_button_cancelled_dialog_does_nothing(qapp, db: Database, tmp_path: Path) -> None:

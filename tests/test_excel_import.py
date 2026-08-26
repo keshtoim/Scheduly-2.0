@@ -143,3 +143,41 @@ def test_import_rows_only_imports_ok_status_and_updates_it(db: Database, tmp_pat
         "SELECT COUNT(*) FROM workload WHERE class_id = ? AND subject_by_grade_id = ? AND subgroup = 1",
         (rows[0].class_id, rows[0].subject_by_grade_id),
     )
+
+
+def test_parse_file_reports_progress_per_row(db: Database, tmp_path: Path) -> None:
+    sample = _sample_workload_row(db)
+    class_name = f"{sample['grade']}{sample['letter']}"
+    teacher = f"{sample['last_name']} {sample['first_name']} {sample['patronymic']}"
+    path = _write_xlsx(
+        tmp_path,
+        [
+            (class_name, sample["subject"], sample["difficulty"], teacher, 2, "1"),
+            (class_name, sample["subject"], sample["difficulty"], teacher, 2, "2"),
+            ("", "", "", "", "", ""),
+        ],
+    )
+    calls: list[tuple[int, int]] = []
+    parse_file(db, path, on_progress=lambda current, total: calls.append((current, total)))
+
+    assert calls == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_import_rows_reports_progress_per_row(db: Database, tmp_path: Path) -> None:
+    sample = _sample_workload_row(db)
+    class_name = f"{sample['grade']}{sample['letter']}"
+    teacher = f"{sample['last_name']} {sample['first_name']} {sample['patronymic']}"
+    path = _write_xlsx(
+        tmp_path,
+        [
+            (class_name, sample["subject"], sample["difficulty"], teacher, 2, "1"),
+            (class_name, sample["subject"], sample["difficulty"], teacher, 2, "2"),
+        ],
+    )
+    rows = parse_file(db, path)
+    assert [r.status for r in rows] == ["ok", "ok"]
+
+    calls: list[tuple[int, int]] = []
+    import_rows(db, rows, on_progress=lambda current, total: calls.append((current, total)))
+
+    assert calls == [(1, 2), (2, 2)]

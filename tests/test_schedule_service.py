@@ -58,6 +58,62 @@ def test_update_lesson_does_not_conflict_with_itself(db: Database) -> None:
     assert svc.update_lesson(db, schedule_id=lesson_id, workload_id=wl["id"], classroom_id=3) is True
 
 
+def test_move_lesson_updates_day_and_lesson_number(db: Database) -> None:
+    wl = db.query_one("SELECT id FROM workload LIMIT 1")
+    lesson_id = svc.add_lesson(db, workload_id=wl["id"], classroom_id=1, day_of_week_id=5, lesson_number_id=8)
+
+    assert svc.move_lesson(db, schedule_id=lesson_id, day_of_week_id=3, lesson_number_id=6) is True
+
+    row = db.query_one("SELECT * FROM schedule WHERE id = ?", (lesson_id,))
+    assert (row["day_of_week_id"], row["lesson_number_id"]) == (3, 6)
+    # Предмет/учитель/кабинет/чётность не меняются переносом.
+    assert row["workload_id"] == wl["id"]
+    assert row["classroom_id"] == 1
+
+
+def test_move_lesson_unknown_id_returns_false(db: Database) -> None:
+    assert svc.move_lesson(db, schedule_id=999_999, day_of_week_id=3, lesson_number_id=6) is False
+
+
+def test_move_lesson_rejects_teacher_double_booking_at_destination(db: Database) -> None:
+    wl = db.query_one("SELECT id FROM workload LIMIT 1")
+    teacher_id = db.scalar("SELECT teacher_id FROM workload WHERE id = ?", (wl["id"],))
+    other_wl = db.query_one(
+        "SELECT id FROM workload WHERE teacher_id = ? AND id != ?", (teacher_id, wl["id"])
+    )
+    if other_wl is None:
+        pytest.skip("нет второй нагрузки того же учителя в seed-данных")
+    free_classrooms = [
+        row["id"] for row in db.query(
+            "SELECT id FROM classrooms WHERE id NOT IN (SELECT DISTINCT classroom_id FROM schedule)"
+        )
+    ]
+    if len(free_classrooms) < 2:
+        pytest.skip("недостаточно свободных кабинетов в seed-данных для теста")
+
+    moving = svc.add_lesson(
+        db, workload_id=wl["id"], classroom_id=free_classrooms[0], day_of_week_id=5, lesson_number_id=8
+    )
+    occupied = svc.add_lesson(
+        db, workload_id=other_wl["id"], classroom_id=free_classrooms[1], day_of_week_id=3, lesson_number_id=6
+    )
+
+    with pytest.raises(SchedulyError, match="Учитель уже ведёт другой урок"):
+        svc.move_lesson(db, schedule_id=moving, day_of_week_id=3, lesson_number_id=6)
+
+    row = db.query_one("SELECT * FROM schedule WHERE id = ?", (moving,))
+    assert (row["day_of_week_id"], row["lesson_number_id"]) == (5, 8)  # не сдвинулся
+
+
+def test_move_lesson_does_not_conflict_with_itself(db: Database) -> None:
+    wl = db.query_one("SELECT id FROM workload LIMIT 1")
+    lesson_id = svc.add_lesson(db, workload_id=wl["id"], classroom_id=1, day_of_week_id=5, lesson_number_id=8)
+
+    # Тот же слот, что и сейчас — учитель "занят" только этим же уроком,
+    # exclude_schedule_id должен исключить его из проверки.
+    assert svc.move_lesson(db, schedule_id=lesson_id, day_of_week_id=5, lesson_number_id=8) is True
+
+
 def test_delete_lesson(db: Database) -> None:
     wl = db.query_one("SELECT id FROM workload LIMIT 1")
     lesson_id = svc.add_lesson(db, workload_id=wl["id"], classroom_id=1, day_of_week_id=5, lesson_number_id=8)

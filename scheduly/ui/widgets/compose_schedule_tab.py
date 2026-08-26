@@ -18,14 +18,20 @@ FillGridFromDb из ComposeScheduleControl.cs.
 
 Список классов слева можно скрыть кнопкой-стрелкой (тоже новое) —
 полезно на узком экране или когда нужна сетка пошире.
+
+Перетаскивание (тоже новое, см. _ScheduleGridTable) — урок можно
+перетащить мышью из одной ячейки в другую (тот же класс, другой
+день/номер урока); работает только для ячеек ровно с одним уроком —
+чередующиеся остаются доступны через меню, где явно видно, какую
+запись меняешь.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QMimeData, Qt, Signal
+from PySide6.QtGui import QColor, QDrag, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -46,11 +52,14 @@ from PySide6.QtWidgets import (
 from scheduly.db.connection import Database
 from scheduly.models import WeekParity
 from scheduly.services import references, schedule
+from scheduly.services.errors import SchedulyError
 from scheduly.ui.theme import Theme, current_theme
 from scheduly.ui.widgets.schedule_cell_delegate import (
     ENTRIES_ROLE,
     ScheduleCellDelegate,
     ScheduleCellEntry,
+    full_entry_height,
+    row_height_for_entry_counts,
 )
 
 _DAY_NAMES = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница"]
@@ -80,6 +89,75 @@ _DIFF_COLORS = {
 }
 
 
+_DRAG_MIME_TYPE = "application/x-scheduly-lesson-cell"
+
+
+class _ScheduleGridTable(QTableWidget):
+    """QTableWidget с перетаскиванием урока между ячейками — новая
+    возможность (в оригинале урок можно было только удалить и
+    добавить/изменить заново через диалог).
+
+    Тащить можно только из ячейки РОВНО с одним уроком — многоурочная
+    ячейка (чередование) неоднозначна: неясно, какую из записей хочет
+    перетащить пользователь (для неё по-прежнему работает контекстное
+    меню). Приземлиться можно на любую ячейку урока (не на строку
+    «Сл.») — если там уже что-то есть, перетащенный урок станет ещё
+    одной чередующейся записью в этом слоте; фактический перенос (с
+    проверкой конфликта учителя) делает вызывающий код через
+    lesson_dropped, а не сам виджет — он знает только про (строка, столбец).
+    """
+
+    lesson_dropped = Signal(int, int, int, int)  # source_row, source_col, target_row, target_col
+
+    def __init__(self, rows: int, cols: int, parent: QWidget | None = None) -> None:
+        super().__init__(rows, cols, parent)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+
+    def startDrag(self, supportedActions) -> None:  # noqa: N802 (Qt override)
+        index = self.currentIndex()
+        if not index.isValid():
+            return
+        entries = index.data(ENTRIES_ROLE)
+        if not entries or len(entries) != 1:
+            return
+
+        mime = QMimeData()
+        mime.setData(_DRAG_MIME_TYPE, f"{index.row()},{index.column()}".encode("ascii"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.MoveAction)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasFormat(_DRAG_MIME_TYPE):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasFormat(_DRAG_MIME_TYPE):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        if not event.mimeData().hasFormat(_DRAG_MIME_TYPE):
+            event.ignore()
+            return
+
+        source_row, source_col = (
+            int(part) for part in bytes(event.mimeData().data(_DRAG_MIME_TYPE)).decode("ascii").split(",")
+        )
+        target_index = self.indexAt(event.position().toPoint())
+        if not target_index.isValid():
+            event.ignore()
+            return
+
+        event.acceptProposedAction()
+        self.lesson_dropped.emit(source_row, source_col, target_index.row(), target_index.column())
+
+
 class ComposeScheduleTab(QWidget):
     def __init__(self, db: Database, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -87,14 +165,19 @@ class ComposeScheduleTab(QWidget):
         self._week_view = WeekParity.EVERY
 
         self._class_list = QListWidget()
-        self._class_list.setMaximumWidth(160)
+        # Ширина под ~6 символов ("11В" с запасом) от РЕАЛЬНОГО шрифта
+        # списка, а не захардкоженный пиксель — иначе при увеличении
+        # размера шрифта в Настройках названия классов обрезались бы.
+        self._class_list.setMaximumWidth(self._class_list.fontMetrics().horizontalAdvance("XXXXXX") + 40)
         self._class_list.currentRowChanged.connect(self._on_class_changed)
 
         # Список классов можно скрыть, если сетка нужна во всю ширину —
         # кнопка-стрелка остаётся видимой в узкой полоске, чтобы список
         # можно было вернуть обратно.
         self._sidebar_toggle = QPushButton("◀")
-        self._sidebar_toggle.setFixedWidth(18)
+        toggle_metrics = self._sidebar_toggle.fontMetrics()
+        toggle_width = max(toggle_metrics.horizontalAdvance("◀"), toggle_metrics.horizontalAdvance("▶")) + 16
+        self._sidebar_toggle.setFixedWidth(toggle_width)
         self._sidebar_toggle.setToolTip("Скрыть список классов")
         self._sidebar_toggle.clicked.connect(self._on_sidebar_toggle_clicked)
 
@@ -114,7 +197,7 @@ class ComposeScheduleTab(QWidget):
         week_row.addWidget(self._radio_even)
         week_row.addStretch()
 
-        self._table = QTableWidget(_LESSON_COUNT + 1, len(_DAY_NAMES))
+        self._table = _ScheduleGridTable(_LESSON_COUNT + 1, len(_DAY_NAMES))
         self._table.setHorizontalHeaderLabels(_DAY_NAMES)
         self._table.setVerticalHeaderLabels([str(n) for n in range(1, _LESSON_COUNT + 1)] + ["Сл."])
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -124,6 +207,10 @@ class ComposeScheduleTab(QWidget):
         self._table.cellClicked.connect(self._on_cell_clicked)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_cell_context_menu)
+        self._table.lesson_dropped.connect(self._on_lesson_dropped)
+        # Реальная высота строк выставляется в _rebuild_grid() (зависит
+        # от текущего шрифта и от того, сколько уроков в самом занятом
+        # слоте строки) — здесь только на случай, если сетка ещё пуста.
         for row in range(_LESSON_COUNT):
             self._table.setRowHeight(row, 64)
         self._table.setRowHeight(_DIFF_ROW, 28)
@@ -195,6 +282,7 @@ class ComposeScheduleTab(QWidget):
         class_id = self._current_class_id()
         if class_id is None:
             self._clear_empty_slots()
+            self._apply_row_heights({})
             return
 
         rows = schedule.get_class_schedule(self._db, class_id)
@@ -229,7 +317,23 @@ class ComposeScheduleTab(QWidget):
             item.setData(ENTRIES_ROLE, entries)
             self._table.setItem(lesson_number - 1, day_id - 1, item)
 
+        self._apply_row_heights(slots)
         self._fill_difficulty_row(difficulty_by_day)
+
+    def _apply_row_heights(self, slots: dict[tuple[int, int], list[ScheduleCellEntry]]) -> None:
+        """Высота каждой строки урока подстраивается под самый занятый
+        слот в этой строке (чередующиеся предметы не обрезаются) и под
+        текущий размер шрифта — см. row_height_for_entry_counts()."""
+        entry_height = full_entry_height(QFontMetrics(self._table.font()))
+        day_count = len(_DAY_NAMES)
+        for lesson_number in range(1, _LESSON_COUNT + 1):
+            counts = [
+                len(slots.get((day_id, lesson_number), []))
+                for day_id in range(1, day_count + 1)
+            ]
+            self._table.setRowHeight(
+                lesson_number - 1, row_height_for_entry_counts(entry_height, counts)
+            )
 
     def _fill_empty_slots(self, slots: dict[tuple[int, int], list[ScheduleCellEntry]]) -> None:
         empty_fg = _EMPTY_FG[current_theme()]
@@ -303,6 +407,35 @@ class ComposeScheduleTab(QWidget):
 
         menu = self._build_context_menu(class_id, day_id, lesson_number, lessons)
         menu.exec(self._table.viewport().mapToGlobal(pos))
+
+    def _on_lesson_dropped(self, source_row: int, source_col: int, target_row: int, target_col: int) -> None:
+        if source_row == _DIFF_ROW or target_row == _DIFF_ROW:
+            return
+        if (source_row, source_col) == (target_row, target_col):
+            return
+        class_id = self._current_class_id()
+        if class_id is None:
+            return
+
+        source_day, source_lesson = source_col + 1, source_row + 1
+        target_day, target_lesson = target_col + 1, target_row + 1
+        lessons = self._slot_lessons.get((source_day, source_lesson), [])
+        if len(lessons) != 1:
+            return
+        entry = lessons[0]
+
+        try:
+            schedule.move_lesson(
+                self._db,
+                schedule_id=entry["schedule_id"],
+                day_of_week_id=target_day,
+                lesson_number_id=target_lesson,
+            )
+        except SchedulyError as exc:
+            QMessageBox.critical(self, "Ошибка переноса", str(exc))
+            return
+
+        self._rebuild_grid()
 
     def _open_edit_dialog(self, class_id: int, day_id: int, lesson_number: int, *, existing) -> None:
         from scheduly.ui.dialogs.cell_edit_dialog import CellEditDialog

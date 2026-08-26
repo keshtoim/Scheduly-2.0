@@ -21,12 +21,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
 from scheduly.ui.theme import Theme, current_theme
 
 ENTRIES_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def full_entry_height(font_metrics: QFontMetrics) -> int:
+    """Высота одной записи в «полном» формате (предмет / учитель /
+    кабинет отдельными строками) — Составление и один класс в
+    Расписании. Строки считаются от реальной высоты текущего шрифта
+    (font_metrics.height()), а не захардкожены, чтобы при увеличении
+    размера шрифта текст не обрезался."""
+    return font_metrics.height() * 3 + 18
+
+
+def compact_entry_height(font_metrics: QFontMetrics) -> int:
+    """Высота одной записи в «компактном» формате (учитель/кабинет
+    одной строкой) — режим «Все классы» в Расписании."""
+    return font_metrics.height() * 2 + 14
+
+
+def row_height_for_entry_counts(entry_height: int, counts: list[int]) -> int:
+    """Высота строки сетки, вмещающая самый «многоурочный» слот в этой
+    строке — раньше высота строки была фиксирована, а несколько уроков
+    в одном слоте просто делили её поровну (см. paint(): part_height =
+    rect.height() // count), из-за чего текст обрезался при 2+ уроках
+    в слоте. Теперь строка растёт вместе с самым занятым слотом."""
+    max_count = max(counts, default=1) or 1
+    return entry_height * max_count
 
 _SELECTION_TINT = QColor(10, 132, 255, 60)
 
@@ -105,7 +130,7 @@ class ScheduleCellDelegate(QStyledItemDelegate):
                 painter.drawLine(rect.x() + 2, y, rect.right() - 2, y)
 
             painter.setPen(self._foreground_for(entry, option, colors))
-            text_rect = part_rect.adjusted(4, 2, -4, -2)
+            text_rect = part_rect.adjusted(6, 3, -6, -3)
             painter.drawText(
                 text_rect,
                 int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
@@ -124,7 +149,8 @@ class ScheduleCellDelegate(QStyledItemDelegate):
         base = super().sizeHint(option, index)
         if not entries:
             return base
-        return QSize(base.width(), max(base.height(), 24 * len(entries) + 12))
+        per_entry = compact_entry_height(QFontMetrics(option.font))
+        return QSize(base.width(), max(base.height(), per_entry * len(entries)))
 
     @staticmethod
     def _background_for(entry: ScheduleCellEntry, colors: dict[str, QColor]) -> QColor:

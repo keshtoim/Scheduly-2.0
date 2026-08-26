@@ -12,16 +12,20 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -113,13 +117,39 @@ class ImportWorkloadDialog(QDialog):
 
     def load_file(self, path: str) -> None:
         self._path_label.setText(path)
+        progress, on_progress = self._make_progress("Читаем и проверяем строки...")
         try:
-            self._rows = excel_import.parse_file(self._db, path)
+            self._rows = excel_import.parse_file(self._db, path, on_progress=on_progress)
         except Exception as exc:
+            progress.close()
             QMessageBox.critical(self, "Ошибка", f"Ошибка чтения файла:\n{exc}")
             return
+        progress.close()
         self._build_preview()
         self._update_status()
+
+    def _make_progress(self, label: str) -> tuple[QProgressDialog, Callable[[int, int], None]]:
+        """Диалог прогресса для больших файлов: parse_file/import_rows
+        читают/пишут построчно с запросами к БД на каждой строке, поэтому
+        крупный файл (сотни-тысячи строк) заметно не мгновенен. Без
+        отдельного потока (тут это оправданно — одно синхронное
+        SQLite-соединение на всё приложение), поэтому индикатор двигается
+        через processEvents() внутри callback'а самого парсинга/импорта.
+        setMinimumDuration прячет диалог для быстрых файлов, чтобы он не
+        мелькал попусту."""
+        progress = QProgressDialog(label, None, 0, 0, self)
+        progress.setWindowTitle("Импорт нагрузки")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(400)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+
+        def on_progress(current: int, total: int) -> None:
+            progress.setMaximum(total)
+            progress.setValue(current)
+            QApplication.processEvents()
+
+        return progress, on_progress
 
     def _build_preview(self) -> None:
         self._table.setRowCount(len(self._rows))
@@ -167,7 +197,9 @@ class ImportWorkloadDialog(QDialog):
         if not any(r.status == "ok" for r in self._rows):
             return
 
-        imported, skipped = excel_import.import_rows(self._db, self._rows)
+        progress, on_progress = self._make_progress("Импортируем записи...")
+        imported, skipped = excel_import.import_rows(self._db, self._rows, on_progress=on_progress)
+        progress.close()
 
         self._build_preview()
         self._update_status()

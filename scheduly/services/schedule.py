@@ -139,6 +139,52 @@ def update_lesson(
         return cur.rowcount > 0
 
 
+def move_lesson(
+    db: Database,
+    *,
+    schedule_id: int,
+    day_of_week_id: int,
+    lesson_number_id: int,
+) -> bool:
+    """Переносит существующий урок в другой слот (день/номер урока) —
+    предмет/учитель/кабинет/чётность не меняются. Новая возможность
+    (перетаскивание ячейки в Составлении), которой в оригинале не
+    было — там перенести урок можно было только удалением и повторным
+    добавлением через CellEditForm.
+
+    Raises:
+        SchedulyError: в целевом слоте уже занят тот же учитель (без
+            учёта самого переносимого урока). Конфликт кабинета здесь
+            не блокируется жёстко — так же, как и в update_lesson,
+            триггер БД проверяет только INSERT; он остаётся видимым
+            как обычный конфликт (conflicts_view) после переноса.
+    """
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT workload_id, week_parity FROM schedule WHERE id = ?",
+            (schedule_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        workload_id, week_parity = row["workload_id"], row["week_parity"]
+
+        if _teacher_is_busy(
+            conn,
+            workload_id=workload_id,
+            day_of_week_id=day_of_week_id,
+            lesson_number_id=lesson_number_id,
+            week_parity=WeekParity(week_parity),
+            exclude_schedule_id=schedule_id,
+        ):
+            raise SchedulyError(_TEACHER_BUSY_MESSAGE)
+
+        cur = conn.execute(
+            "UPDATE schedule SET day_of_week_id = ?, lesson_number_id = ? WHERE id = ?",
+            (day_of_week_id, lesson_number_id, schedule_id),
+        )
+        return cur.rowcount > 0
+
+
 def delete_lesson(db: Database, schedule_id: int) -> bool:
     """Удаляет урок из расписания."""
     return db.execute("DELETE FROM schedule WHERE id = ?", (schedule_id,)) > 0

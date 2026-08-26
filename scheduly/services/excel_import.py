@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -224,64 +224,83 @@ def _validate(db: Database, row: ImportRow) -> None:
     row.status_text = "✓ Готово к импорту"
 
 
-def parse_file(db: Database, path: str | Path) -> list[ImportRow]:
+def parse_file(
+    db: Database,
+    path: str | Path,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> list[ImportRow]:
     """Читает первый лист .xlsx начиная со 2-й строки (1-я — заголовок) и
     валидирует каждую непустую строку против текущего состояния БД.
-    Строки, где пусты и класс, и предмет, пропускаются молча."""
+    Строки, где пусты и класс, и предмет, пропускаются молча.
+
+    on_progress(обработано, всего), если задан, вызывается после каждой
+    строки листа — большие файлы валидируются построчными запросами к БД
+    и заметно не мгновенны, UI использует это для индикатора прогресса."""
     workbook = load_workbook(path, data_only=True)
     sheet = workbook.worksheets[0]
+    total = max(sheet.max_row - 1, 0)
 
     rows: list[ImportRow] = []
-    for line_number, values in enumerate(
-        sheet.iter_rows(min_row=2, max_col=6, values_only=True), start=2
+    for processed, (line_number, values) in enumerate(
+        enumerate(sheet.iter_rows(min_row=2, max_col=6, values_only=True), start=2),
+        start=1,
     ):
         raw_class, raw_subject, raw_difficulty, raw_teacher, raw_hours, raw_subgroup = (
             _cell_str(v) for v in values
         )
-        if not raw_class and not raw_subject:
-            continue
-        row = ImportRow(
-            line_number=line_number,
-            raw_class=raw_class,
-            raw_subject=raw_subject,
-            raw_difficulty=raw_difficulty,
-            raw_teacher=raw_teacher,
-            raw_hours=raw_hours,
-            raw_subgroup=raw_subgroup,
-        )
-        _validate(db, row)
-        rows.append(row)
+        if raw_class or raw_subject:
+            row = ImportRow(
+                line_number=line_number,
+                raw_class=raw_class,
+                raw_subject=raw_subject,
+                raw_difficulty=raw_difficulty,
+                raw_teacher=raw_teacher,
+                raw_hours=raw_hours,
+                raw_subgroup=raw_subgroup,
+            )
+            _validate(db, row)
+            rows.append(row)
+        if on_progress is not None:
+            on_progress(processed, total)
     return rows
 
 
-def import_rows(db: Database, rows: list[ImportRow]) -> tuple[int, int]:
+def import_rows(
+    db: Database,
+    rows: list[ImportRow],
+    on_progress: Callable[[int, int], None] | None = None,
+) -> tuple[int, int]:
     """Импортирует все строки со статусом "ok" через add_workload().
     Статус каждой строки обновляется на месте ("imported"/"error"),
     как и в оригинале, чтобы UI могло перерисовать тот же предпросмотр.
+
+    on_progress(обработано, всего) — см. parse_file().
 
     Returns:
         (импортировано, пропущено из-за ошибки на самом импорте).
     """
     imported = skipped = 0
-    for row in rows:
-        if row.status != "ok":
-            continue
-        try:
-            add_workload(
-                db,
-                teacher_id=row.teacher_id,
-                class_id=row.class_id,
-                subject_by_grade_id=row.subject_by_grade_id,
-                hours_per_week=row.hours,
-                subgroup=Subgroup(row.subgroup) if row.subgroup is not None else None,
-            )
-            row.status = "imported"
-            row.status_text = "✓ Импортировано"
-            imported += 1
-        except SchedulyError as exc:
-            row.status = "error"
-            row.status_text = f"✗ {exc}"
-            skipped += 1
+    total = len(rows)
+    for processed, row in enumerate(rows, start=1):
+        if row.status == "ok":
+            try:
+                add_workload(
+                    db,
+                    teacher_id=row.teacher_id,
+                    class_id=row.class_id,
+                    subject_by_grade_id=row.subject_by_grade_id,
+                    hours_per_week=row.hours,
+                    subgroup=Subgroup(row.subgroup) if row.subgroup is not None else None,
+                )
+                row.status = "imported"
+                row.status_text = "✓ Импортировано"
+                imported += 1
+            except SchedulyError as exc:
+                row.status = "error"
+                row.status_text = f"✗ {exc}"
+                skipped += 1
+        if on_progress is not None:
+            on_progress(processed, total)
     return imported, skipped
 
 

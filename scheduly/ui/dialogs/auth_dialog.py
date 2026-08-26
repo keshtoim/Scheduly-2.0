@@ -30,7 +30,6 @@ class AuthDialog(QDialog):
         self.authenticated_user: AuthenticatedUser | None = None
 
         self.setWindowTitle("Scheduly — вход")
-        self.setFixedSize(320, 190)
 
         self._login_edit = QLineEdit()
         self._login_edit.setPlaceholderText("Логин")
@@ -74,6 +73,14 @@ class AuthDialog(QDialog):
         layout.addWidget(self._error_label)
         layout.addStretch()
         layout.addLayout(buttons_row)
+
+        # Раньше был жёсткий setFixedSize(320, 190) — при увеличении
+        # размера шрифта в Настройках текст обрезался, т.к. диалог не
+        # мог вырасти. sizeHint() уже учитывает текущий шрифт, поэтому
+        # фиксируем размер только после того, как layout построен —
+        # диалог остаётся нерастягиваемым (тот же UX), но подстраивается
+        # под шрифт.
+        self.setFixedSize(self.sizeHint())
 
     def _toggle_password_visibility(self, checked: bool) -> None:
         self._password_edit.setEchoMode(
