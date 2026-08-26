@@ -45,8 +45,8 @@ class Theme(str, Enum):
 
 DEFAULT_THEME = Theme.DARK
 DEFAULT_FONT_SIZE = 10
-_FONT_SIZE_MIN = 8
-_FONT_SIZE_MAX = 16
+FONT_SIZE_MIN = 8
+FONT_SIZE_MAX = 16
 
 _current_theme = DEFAULT_THEME
 
@@ -106,7 +106,7 @@ def load_font_size() -> int:
     """Сохранённый размер шрифта, либо DEFAULT_FONT_SIZE, если ничего
     не сохранено, файл повреждён или значение вне разумных пределов."""
     size = _load_settings_file().get("font_size", DEFAULT_FONT_SIZE)
-    if not isinstance(size, int) or not (_FONT_SIZE_MIN <= size <= _FONT_SIZE_MAX):
+    if not isinstance(size, int) or not (FONT_SIZE_MIN <= size <= FONT_SIZE_MAX):
         return DEFAULT_FONT_SIZE
     return size
 
