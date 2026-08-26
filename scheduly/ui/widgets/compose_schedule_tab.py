@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -51,6 +51,8 @@ from scheduly.ui.widgets.schedule_cell_delegate import (
     ENTRIES_ROLE,
     ScheduleCellDelegate,
     ScheduleCellEntry,
+    full_entry_height,
+    row_height_for_entry_counts,
 )
 
 _DAY_NAMES = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница"]
@@ -124,6 +126,9 @@ class ComposeScheduleTab(QWidget):
         self._table.cellClicked.connect(self._on_cell_clicked)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_cell_context_menu)
+        # Реальная высота строк выставляется в _rebuild_grid() (зависит
+        # от текущего шрифта и от того, сколько уроков в самом занятом
+        # слоте строки) — здесь только на случай, если сетка ещё пуста.
         for row in range(_LESSON_COUNT):
             self._table.setRowHeight(row, 64)
         self._table.setRowHeight(_DIFF_ROW, 28)
@@ -195,6 +200,7 @@ class ComposeScheduleTab(QWidget):
         class_id = self._current_class_id()
         if class_id is None:
             self._clear_empty_slots()
+            self._apply_row_heights({})
             return
 
         rows = schedule.get_class_schedule(self._db, class_id)
@@ -229,7 +235,23 @@ class ComposeScheduleTab(QWidget):
             item.setData(ENTRIES_ROLE, entries)
             self._table.setItem(lesson_number - 1, day_id - 1, item)
 
+        self._apply_row_heights(slots)
         self._fill_difficulty_row(difficulty_by_day)
+
+    def _apply_row_heights(self, slots: dict[tuple[int, int], list[ScheduleCellEntry]]) -> None:
+        """Высота каждой строки урока подстраивается под самый занятый
+        слот в этой строке (чередующиеся предметы не обрезаются) и под
+        текущий размер шрифта — см. row_height_for_entry_counts()."""
+        entry_height = full_entry_height(QFontMetrics(self._table.font()))
+        day_count = len(_DAY_NAMES)
+        for lesson_number in range(1, _LESSON_COUNT + 1):
+            counts = [
+                len(slots.get((day_id, lesson_number), []))
+                for day_id in range(1, day_count + 1)
+            ]
+            self._table.setRowHeight(
+                lesson_number - 1, row_height_for_entry_counts(entry_height, counts)
+            )
 
     def _fill_empty_slots(self, slots: dict[tuple[int, int], list[ScheduleCellEntry]]) -> None:
         empty_fg = _EMPTY_FG[current_theme()]

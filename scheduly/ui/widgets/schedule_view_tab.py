@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import replace
 
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -51,6 +51,9 @@ from scheduly.ui.widgets.schedule_cell_delegate import (
     ENTRIES_ROLE,
     ScheduleCellDelegate,
     ScheduleCellEntry,
+    compact_entry_height,
+    full_entry_height,
+    row_height_for_entry_counts,
 )
 
 _DAY_NAMES = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница"]
@@ -212,8 +215,6 @@ class ScheduleViewTab(QWidget):
         header = self._table.horizontalHeader()
         for col in range(len(days)):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
-        for row in range(_LESSON_COUNT):
-            self._table.setRowHeight(row, 64)
 
         teacher_filter = self._teacher_combo.currentData()
         week_mode = self._week_combo.currentIndex()
@@ -243,6 +244,13 @@ class ScheduleViewTab(QWidget):
             item = QTableWidgetItem()
             item.setData(ENTRIES_ROLE, entries)
             self._table.setItem(lesson_number - 1, days.index(day_id), item)
+
+        entry_height = full_entry_height(QFontMetrics(self._table.font()))
+        for lesson_number in range(1, _LESSON_COUNT + 1):
+            counts = [len(slots.get((day_id, lesson_number), [])) for day_id in days]
+            self._table.setRowHeight(
+                lesson_number - 1, row_height_for_entry_counts(entry_height, counts)
+            )
 
     def _rebuild_all_classes_grid(self) -> None:
         days = self._visible_days()
@@ -285,7 +293,6 @@ class ScheduleViewTab(QWidget):
 
             for lesson_number in range(1, _LESSON_COUNT + 1):
                 row = start + lesson_number - 1
-                self._table.setRowHeight(row, 46)
 
                 class_item = QTableWidgetItem(class_row["class_name"] if lesson_number == 1 else "")
                 class_item.setBackground(class_label_bg)
@@ -300,6 +307,7 @@ class ScheduleViewTab(QWidget):
                     day_item.setBackground(block_bg)
                     self._table.setItem(row, 2 + day_offset, day_item)
 
+            entry_counts_by_lesson: dict[int, int] = defaultdict(int)
             lessons = schedule.get_class_schedule(self._db, class_row["id"])
             for lesson in lessons:
                 if lesson["day_of_week_id"] not in days:
@@ -323,6 +331,19 @@ class ScheduleViewTab(QWidget):
                 item = QTableWidgetItem()
                 item.setData(ENTRIES_ROLE, entries)
                 self._table.setItem(row, col, item)
+                entry_counts_by_lesson[lesson["lesson_number"]] = max(
+                    entry_counts_by_lesson[lesson["lesson_number"]], len(entries)
+                )
+
+            entry_height = compact_entry_height(QFontMetrics(self._table.font()))
+            for lesson_number in range(1, _LESSON_COUNT + 1):
+                row = start + lesson_number - 1
+                self._table.setRowHeight(
+                    row,
+                    row_height_for_entry_counts(
+                        entry_height, [entry_counts_by_lesson.get(lesson_number, 0)]
+                    ),
+                )
 
     def _on_search_text_changed(self, text: str) -> None:
         # Как и в оригинале, подсветка живёт, пока поле не очистили —
