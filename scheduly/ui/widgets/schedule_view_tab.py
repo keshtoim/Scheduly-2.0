@@ -15,7 +15,11 @@ BuildSingleClassView (8 уроков × дни, один класс) в BuildAll
 попадание есть, подсвечивается вся ячейка, а не отдельный урок внутри
 неё, так же, как cell.Value у оригинала — это единая строка на ячейку.
 
-Экспорт в Excel — следующим коммитом поверх этой же сетки.
+Фильтры здесь живые (пересчёт сразу при смене комбобокса), в отличие
+от оригинала, где ни один из них не подключён к SelectedIndexChanged —
+там нужно было явно жать «Применить» (buttonApplyFilter_Click).
+Кнопка «Применить» поэтому не перенесена — она была бы лишней при
+живом отклике; «Сбросить» и «Экспорт в Excel» перенесены как есть.
 """
 
 from __future__ import annotations
@@ -27,10 +31,12 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -39,7 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from scheduly.db.connection import Database
-from scheduly.services import references, schedule
+from scheduly.services import excel_export, references, schedule
 from scheduly.ui.widgets.schedule_cell_delegate import (
     ENTRIES_ROLE,
     ScheduleCellDelegate,
@@ -63,6 +69,11 @@ class ScheduleViewTab(QWidget):
         super().__init__(parent)
         self._db = db
 
+        # Фильтры живые (пересчёт сразу при смене), а не по кнопке
+        # «Применить», как в оригинале (там ни у одного combo нет
+        # SelectedIndexChanged — только buttonApplyFilter_Click) —
+        # осознанное отступление: мгновенный отклик удобнее лишнего
+        # клика на каждое изменение фильтра. Кнопка «Сброс» осталась.
         self._class_combo = QComboBox()
         self._class_combo.currentIndexChanged.connect(self._rebuild_grid)
 
@@ -83,6 +94,9 @@ class ScheduleViewTab(QWidget):
         self._week_combo.addItems(["Обе недели", "Нечётная", "Чётная"])
         self._week_combo.currentIndexChanged.connect(self._rebuild_grid)
 
+        reset_button = QPushButton("Сбросить")
+        reset_button.clicked.connect(self._on_reset_clicked)
+
         filters_row = QHBoxLayout()
         filters_row.addWidget(QLabel("Класс:"))
         filters_row.addWidget(self._class_combo)
@@ -94,6 +108,7 @@ class ScheduleViewTab(QWidget):
         filters_row.addWidget(self._teacher_combo)
         filters_row.addWidget(QLabel("Неделя:"))
         filters_row.addWidget(self._week_combo)
+        filters_row.addWidget(reset_button)
         filters_row.addStretch()
 
         self._search_edit = QLineEdit()
@@ -103,12 +118,15 @@ class ScheduleViewTab(QWidget):
         search_button = QPushButton("Найти")
         search_button.clicked.connect(self._apply_search_highlight)
         self._search_hint = QLabel()
+        export_button = QPushButton("Экспорт в Excel")
+        export_button.clicked.connect(self._on_export_clicked)
 
         search_row = QHBoxLayout()
         search_row.addWidget(self._search_edit)
         search_row.addWidget(search_button)
         search_row.addWidget(self._search_hint)
         search_row.addStretch()
+        search_row.addWidget(export_button)
 
         self._day_column_start = 0
 
@@ -311,6 +329,33 @@ class ScheduleViewTab(QWidget):
         else:
             self._search_hint.setText(f"Найдено: {found}" if found > 0 else "Не найдено")
             self._search_hint.setStyleSheet(f"color: {'seagreen' if found > 0 else 'crimson'};")
+
+    def _on_reset_clicked(self) -> None:
+        """Перенос buttonResetFilter_Click: все фильтры и поиск — к
+        значениям по умолчанию, одним пересчётом сетки в конце (а не
+        по одному на каждый комбобокс, раз они и так живые)."""
+        for combo in (
+            self._class_combo, self._level_combo, self._day_combo,
+            self._teacher_combo, self._week_combo,
+        ):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(0)
+            combo.blockSignals(False)
+        self._search_edit.clear()
+        self._rebuild_grid()
+
+    def _on_export_clicked(self) -> None:
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "Экспорт расписания", "Расписание.xlsx", "Excel файл (*.xlsx)"
+        )
+        if not path:
+            return
+        try:
+            excel_export.export_schedule(self._db, path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка экспорта", str(exc))
+            return
+        QMessageBox.information(self, "Экспорт", f"Файл сохранён:\n{path}")
 
 
 def _format_lesson(lesson, *, compact: bool = False, week_mode: int = 0) -> str:
