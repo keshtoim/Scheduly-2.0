@@ -2,10 +2,10 @@
 
 Готовит БД (создаёт при первом запуске из schema.sql/seed.sql), затем
 показывает диалог входа и, при успехе, главное окно — тот же порядок,
-что и в оригинале (EnsureDatabase -> AuthForm -> MainForm). Тема
-применяется сразу после создания QApplication — до диалога входа,
-чтобы он тоже открывался в выбранной теме, а не мигал светлым перед
-переключением.
+что и в оригинале (EnsureDatabase -> AuthForm -> MainForm). Тема и
+размер шрифта применяются сразу после создания QApplication — до
+диалога входа, чтобы он тоже открывался в выбранном оформлении, а не
+мигал дефолтным перед переключением.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from scheduly.ui.main_window import MainWindow
 def main() -> int:
     app = QApplication(sys.argv)
     theme.apply_theme(app, theme.load_theme())
+    theme.apply_font_size(app, theme.load_font_size())
 
     db = Database()
     try:

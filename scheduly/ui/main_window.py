@@ -3,41 +3,32 @@
 В оригинале «Пользователи» и «Настройки» — не вкладки, а кнопки,
 открывающие отдельные диалоги (UserManagementForm/SettingsForm); здесь
 «Пользователи» сделана вкладкой — более привычный для табового
-интерфейса паттерн, а не буквальный перенос. «Настройки» осталась
-диалогом (редко используемая админская утилита, не тянет на
-постоянную вкладку) — открывается кнопкой на панели инструментов,
-видна только при can_edit, так же, как buttonSettings.Visible в
-оригинале.
+интерфейса паттерн, а не буквальный перенос.
 
-Панель инструментов теперь есть у всех ролей — переключатель темы
-(новая возможность, которой в оригинале не было вовсе) не завязан на
-права редактирования: это личная настройка отображения, а не действие
-над данными.
+«Настройки» осталась диалогом (в правом верхнем углу тулбара, доступна
+всем ролям — внутри есть вкладка «Оформление» с личными настройками
+отображения, не завязанными на права). «Справочники» и «Нагрузка»
+больше не отдельные вкладки главного окна — они переехали внутрь
+«Настройки» → «Учебный процесс» (видна только can_edit): это
+административная настройка школьных данных, обновляется редко, в
+отличие от «Расписание»/«Составление», которыми пользуются постоянно.
 
-Роли без права редактирования («Учитель») в оригинале не теряют
-вкладки Составление/Нагрузка/Справочники из вида — они просто
-задизейблены (tabControl.TabPages[...].Enabled = canEdit), поэтому
-здесь они тоже видны, но неактивны, а не скрыты.
+Роль без права редактирования («Учитель») в оригинале не теряет
+вкладку «Составление» из вида — она просто задизейблена
+(tabControl.TabPages[...].Enabled = canEdit), поэтому здесь она тоже
+видна, но неактивна, а не скрыта.
 """
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar
+from PySide6.QtWidgets import QMainWindow, QSizePolicy, QTabWidget, QToolBar, QWidget
 
 from scheduly.auth import AuthenticatedUser
 from scheduly.db.connection import Database
-from scheduly.ui import theme
 from scheduly.ui.dialogs.settings_dialog import SettingsDialog
 from scheduly.ui.widgets.compose_schedule_tab import ComposeScheduleTab
-from scheduly.ui.widgets.references_widget import ReferencesWidget
 from scheduly.ui.widgets.schedule_view_tab import ScheduleViewTab
 from scheduly.ui.widgets.users_tab import UsersTab
-from scheduly.ui.widgets.workload_tab import WorkloadTab
-
-_THEME_ACTION_LABEL = {
-    theme.Theme.DARK: "☀ Светлая тема",
-    theme.Theme.LIGHT: "🌙 Тёмная тема",
-}
 
 
 class MainWindow(QMainWindow):
@@ -49,30 +40,29 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Scheduly 2.0")
         self.resize(1280, 800)
 
+        self._schedule_view_tab = ScheduleViewTab(db)
+        self._compose_tab = ComposeScheduleTab(db)
+
         tabs = QTabWidget()
-        tabs.addTab(ScheduleViewTab(db), "Расписание")
-        compose_index = tabs.addTab(ComposeScheduleTab(db), "Составление")
-        workload_index = tabs.addTab(WorkloadTab(db), "Нагрузка")
-        references_index = tabs.addTab(ReferencesWidget(db), "Справочники")
+        tabs.addTab(self._schedule_view_tab, "Расписание")
+        compose_index = tabs.addTab(self._compose_tab, "Составление")
         if user.can_manage_users:
             tabs.addTab(UsersTab(db), "Пользователи")
 
         if not user.can_edit:
-            for index in (compose_index, workload_index, references_index):
-                tabs.setTabEnabled(index, False)
+            tabs.setTabEnabled(compose_index, False)
 
         self.setCentralWidget(tabs)
 
         toolbar = QToolBar()
         toolbar.setMovable(False)
 
-        self._theme_action = toolbar.addAction("")
-        self._theme_action.triggered.connect(self._on_theme_toggle_clicked)
-        self._update_theme_action_text()
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(spacer)
 
-        if user.can_edit:
-            settings_action = toolbar.addAction("⚙ Настройки")
-            settings_action.triggered.connect(self._on_settings_clicked)
+        settings_action = toolbar.addAction("⚙ Настройки")
+        settings_action.triggered.connect(self._on_settings_clicked)
 
         self.addToolBar(toolbar)
 
@@ -80,11 +70,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{user.display_name} — {user.role_name} | Расписание: {access}")
 
     def _on_settings_clicked(self) -> None:
-        SettingsDialog(self._db, parent=self).exec()
-
-    def _on_theme_toggle_clicked(self) -> None:
-        theme.toggle_theme(QApplication.instance())
-        self._update_theme_action_text()
-
-    def _update_theme_action_text(self) -> None:
-        self._theme_action.setText(_THEME_ACTION_LABEL[theme.current_theme()])
+        SettingsDialog(self._db, self._user, parent=self).exec()
+        # Справочники/Нагрузка живут внутри «Настройки» — данные могли
+        # измениться, пока диалог был открыт.
+        self._schedule_view_tab.reload()
+        self._compose_tab.reload()
