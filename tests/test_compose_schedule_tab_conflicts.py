@@ -168,13 +168,16 @@ def test_multi_entry_menu_has_one_action_per_lesson_plus_add(qapp, db: Database)
     lessons = tab._slot_lessons[(5, 8)]
     assert len(lessons) == 2
 
-    menu = tab._build_multi_entry_menu(class_id, 5, 8, lessons)
+    menu = tab._build_context_menu(class_id, 5, 8, lessons)
     actions = menu.actions()
-    assert len(actions) == 4  # 2 урока + разделитель + "добавить"
-    assert actions[0].text().startswith("Изменить:")
-    assert actions[1].text().startswith("Изменить:")
-    assert actions[2].isSeparator()
-    assert actions[3].text() == "+ Добавить урок в этот слот"
+    # На каждый урок — «Изменить» + «Удалить», затем разделитель и «добавить».
+    assert len(actions) == 6
+    assert actions[0].text().startswith("✎ Изменить:")
+    assert actions[1].text().startswith("🗑 Удалить:")
+    assert actions[2].text().startswith("✎ Изменить:")
+    assert actions[3].text().startswith("🗑 Удалить:")
+    assert actions[4].isSeparator()
+    assert actions[5].text() == "➕ Добавить ещё один урок в этот слот"
 
 
 def test_multi_entry_menu_action_opens_edit_dialog_for_that_entry(qapp, db: Database) -> None:
@@ -214,7 +217,7 @@ def test_multi_entry_menu_action_opens_edit_dialog_for_that_entry(qapp, db: Data
         },
     )
     with patch("scheduly.ui.dialogs.cell_edit_dialog.CellEditDialog", fake_edit):
-        menu = tab._build_multi_entry_menu(class_id, 5, 8, lessons)
+        menu = tab._build_context_menu(class_id, 5, 8, lessons)
         menu.actions()[0].trigger()
 
     assert captured["existing"]["schedule_id"] == lessons[0]["schedule_id"]
@@ -257,7 +260,7 @@ def test_multi_entry_menu_add_action_opens_dialog_without_existing(qapp, db: Dat
         },
     )
     with patch("scheduly.ui.dialogs.cell_edit_dialog.CellEditDialog", fake_edit):
-        menu = tab._build_multi_entry_menu(class_id, 5, 8, lessons)
+        menu = tab._build_context_menu(class_id, 5, 8, lessons)
         menu.actions()[-1].trigger()
 
     assert captured["existing"] is None
