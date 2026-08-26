@@ -88,16 +88,22 @@ def test_can_edit_user_has_settings_toolbar_button(qapp, db: Database) -> None:
     window = MainWindow(admin, db)
     toolbars = window.findChildren(QToolBar)
     assert len(toolbars) == 1
-    assert [a.text() for a in toolbars[0].actions()] == ["⚙ Настройки"]
+    action_texts = [a.text() for a in toolbars[0].actions()]
+    assert "⚙ Настройки" in action_texts
 
 
-def test_teacher_has_no_settings_toolbar(qapp, db: Database) -> None:
+def test_teacher_has_toolbar_without_settings_button(qapp, db: Database) -> None:
+    """Тулбар есть у всех ролей (переключатель темы), но кнопка
+    «Настройки» — только при can_edit."""
     from PySide6.QtWidgets import QToolBar
 
     teacher_row = db.query_one("SELECT username FROM users WHERE role_id = ? LIMIT 1", (RoleId.TEACHER,))
     teacher = _login(db, teacher_row["username"])
     window = MainWindow(teacher, db)
-    assert window.findChildren(QToolBar) == []
+    toolbars = window.findChildren(QToolBar)
+    assert len(toolbars) == 1
+    action_texts = [a.text() for a in toolbars[0].actions()]
+    assert "⚙ Настройки" not in action_texts
 
 
 def test_settings_button_opens_settings_dialog(qapp, db: Database) -> None:
@@ -114,3 +120,33 @@ def test_settings_button_opens_settings_dialog(qapp, db: Database) -> None:
 
     mock_dialog.assert_called_once_with(db, parent=window)
     mock_dialog.return_value.exec.assert_called_once()
+
+
+def test_theme_toggle_available_to_every_role(qapp, db: Database) -> None:
+    teacher_row = db.query_one("SELECT username FROM users WHERE role_id = ? LIMIT 1", (RoleId.TEACHER,))
+    for username in ("kovaleva", teacher_row["username"]):
+        user = _login(db, username)
+        window = MainWindow(user, db)
+        assert window._theme_action is not None
+        assert window._theme_action.text() != ""
+
+
+def test_theme_toggle_switches_app_theme_and_updates_label(qapp, db: Database, tmp_path, monkeypatch) -> None:
+    from scheduly.ui import theme
+
+    monkeypatch.setattr(theme, "_SETTINGS_PATH", tmp_path / "app_settings.json")
+    theme.apply_theme(qapp, theme.Theme.DARK)
+    admin = _login(db, "kovaleva")
+    window = MainWindow(admin, db)
+    assert theme.current_theme() == theme.Theme.DARK
+    assert "Светлая" in window._theme_action.text()
+
+    window._on_theme_toggle_clicked()
+
+    assert theme.current_theme() == theme.Theme.LIGHT
+    assert "Тёмная" in window._theme_action.text()
+
+    window._on_theme_toggle_clicked()
+
+    assert theme.current_theme() == theme.Theme.DARK
+    assert "Светлая" in window._theme_action.text()
