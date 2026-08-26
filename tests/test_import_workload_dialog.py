@@ -70,6 +70,9 @@ def test_initial_state_shows_placeholder_and_disabled_button(qapp, db: Database)
 
 
 def test_load_file_builds_colored_preview_with_correct_counts(qapp, db: Database, tmp_path: Path) -> None:
+    from scheduly.ui import theme
+
+    theme.apply_theme(qapp, theme.Theme.LIGHT)  # цвета предпросмотра зависят от темы
     path = _build_mixed_workbook(db, tmp_path)
     dlg = ImportWorkloadDialog(db)
 
@@ -87,6 +90,25 @@ def test_load_file_builds_colored_preview_with_correct_counts(qapp, db: Database
     assert dlg._table.item(0, 7).background().color().name() == "#f0fff0"
     assert dlg._table.item(1, 7).background().color().name() == "#ffffe0"
     assert dlg._table.item(2, 7).background().color().name() == "#ffe4e1"
+
+
+def test_preview_colors_differ_between_themes(qapp, db: Database, tmp_path: Path) -> None:
+    from scheduly.ui import theme
+
+    path = _build_mixed_workbook(db, tmp_path)
+
+    theme.apply_theme(qapp, theme.Theme.LIGHT)
+    dlg_light = ImportWorkloadDialog(db)
+    dlg_light.load_file(str(path))
+    light_bg = dlg_light._table.item(0, 7).background().color()
+
+    theme.apply_theme(qapp, theme.Theme.DARK)
+    dlg_dark = ImportWorkloadDialog(db)
+    dlg_dark.load_file(str(path))
+    dark_bg = dlg_dark._table.item(0, 7).background().color()
+
+    assert light_bg != dark_bg
+    assert light_bg.lightness() > dark_bg.lightness()
 
 
 def test_load_invalid_file_shows_error_and_keeps_rows_empty(qapp, db: Database, tmp_path: Path) -> None:

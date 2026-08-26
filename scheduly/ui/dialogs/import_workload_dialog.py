@@ -32,14 +32,27 @@ from PySide6.QtWidgets import (
 from scheduly.db.connection import Database
 from scheduly.services import excel_import
 from scheduly.services.excel_import import ImportRow
+from scheduly.ui.theme import Theme, current_theme
 
 _COLUMNS = ["#", "Класс", "Предмет", "Сложн.", "Учитель", "Часов", "Подгр.", "Статус"]
 
-_ROW_COLORS: dict[str, tuple[QColor, QColor]] = {
-    "ok": (QColor("#F0FFF0"), QColor("#006400")),  # Honeydew / DarkGreen
-    "duplicate": (QColor("#FFFFE0"), QColor("#B8860B")),  # LightYellow / DarkGoldenrod
-    "error": (QColor("#FFE4E1"), QColor("#DC143C")),  # MistyRose / Crimson
-    "imported": (QColor("#F0FFF0"), QColor("#006400")),
+# Светлая — буквальные ARGB оригинала (тот предпросмотр и был рассчитан
+# под светлый WinForms-фон); тёмная — та же пара цветов, что и у
+# соответствующих состояний в остальном приложении (ScheduleCellDelegate
+# для конфликта, разница сложности дня для дублей/готово).
+_ROW_COLORS: dict[Theme, dict[str, tuple[QColor, QColor]]] = {
+    Theme.LIGHT: {
+        "ok": (QColor("#F0FFF0"), QColor("#006400")),  # Honeydew / DarkGreen
+        "duplicate": (QColor("#FFFFE0"), QColor("#B8860B")),  # LightYellow / DarkGoldenrod
+        "error": (QColor("#FFE4E1"), QColor("#DC143C")),  # MistyRose / Crimson
+        "imported": (QColor("#F0FFF0"), QColor("#006400")),
+    },
+    Theme.DARK: {
+        "ok": (QColor(35, 60, 35), QColor(120, 200, 120)),
+        "duplicate": (QColor(70, 65, 25), QColor(220, 200, 90)),
+        "error": (QColor(100, 40, 40), QColor(255, 140, 140)),
+        "imported": (QColor(35, 60, 35), QColor(120, 200, 120)),
+    },
 }
 
 
@@ -124,7 +137,7 @@ class ImportWorkloadDialog(QDialog):
             row.raw_subgroup or "—",
             row.status_text,
         ]
-        bg, fg = _ROW_COLORS.get(row.status, (None, None))
+        bg, fg = _ROW_COLORS[current_theme()].get(row.status, (None, None))
         for col, value in enumerate(values):
             item = QTableWidgetItem(value)
             if bg is not None:

@@ -38,14 +38,21 @@ from scheduly.db.connection import Database
 from scheduly.models import Subgroup
 from scheduly.services import references, workload
 from scheduly.services.errors import SchedulyError
+from scheduly.ui.theme import Theme, current_theme
 
 _COLUMNS = ["Класс", "Предмет", "Учитель", "Группа", "Часов/нед", "Поставлено уроков"]
 _ID_ROLE = Qt.ItemDataRole.UserRole
 _DEFAULT_HOURS = 2
 
+# Gold/чёрный держат контраст на любом фоне — не завязаны на тему.
+# А вот приглушённый текст несовпадений — LightGray (180,180,180) на
+# белом фоне светлой темы был бы почти невидим, нужен темнее.
 _SEARCH_MATCH_BG = QColor(255, 215, 0)  # Gold
 _SEARCH_MATCH_FG = QColor(0, 0, 0)
-_SEARCH_DIM_FG = QColor(180, 180, 180)  # LightGray
+_SEARCH_DIM_FG = {
+    Theme.LIGHT: QColor(160, 160, 160),
+    Theme.DARK: QColor(180, 180, 180),
+}
 _CLEAR_BRUSH = QBrush()
 
 
@@ -311,6 +318,7 @@ class WorkloadTab(QWidget):
     def _apply_search_highlight(self) -> None:
         query = self._search_edit.text().strip().lower()
         found = 0
+        dim_fg = _SEARCH_DIM_FG[current_theme()]
 
         for row in range(self._table.rowCount()):
             match = bool(query) and any(
@@ -329,7 +337,7 @@ class WorkloadTab(QWidget):
                     item.setForeground(_SEARCH_MATCH_FG)
                 else:
                     item.setBackground(_CLEAR_BRUSH)
-                    item.setForeground(_SEARCH_DIM_FG)
+                    item.setForeground(dim_fg)
 
         if not query:
             self._search_hint.setText("")
