@@ -266,7 +266,7 @@ class CellEditDialog(QDialog):
         class_name = references.get_class_name(self._db, self._class_id)
         if class_name is None:
             return True
-        limit = settings.get_lesson_limit(class_name)
+        limit = settings.get_lesson_limit(self._db, class_name)
         current = schedule.count_lessons_on_day(self._db, self._class_id, self._day, self._existing_schedule_id)
         if current < limit:
             return True
