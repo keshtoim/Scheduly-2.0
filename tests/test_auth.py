@@ -81,3 +81,17 @@ def test_permission_matrix_by_role(role_id, can_edit, can_manage_users, can_mana
     assert user.can_view is True
     assert user.can_manage_users is can_manage_users
     assert user.can_manage_database is can_manage_database
+
+
+def test_list_users_with_password_matches_seed_and_includes_password(db: Database) -> None:
+    rows = service.list_users_with_password(db)
+    assert len(rows) == db.scalar("SELECT COUNT(*) FROM users")
+    row = next(r for r in rows if r["username"] == "kovaleva")
+    assert row["password"] == db.scalar("SELECT password FROM users WHERE username = 'kovaleva'")
+    assert row["role_name"] == "Администратор"
+
+
+def test_list_users_with_password_ordered_by_role_then_name(db: Database) -> None:
+    rows = service.list_users_with_password(db)
+    role_ids = [r["role_id"] for r in rows]
+    assert role_ids == sorted(role_ids)

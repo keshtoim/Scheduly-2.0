@@ -7,6 +7,7 @@ from scheduly.auth.service import (
     change_role,
     list_roles,
     list_users,
+    list_users_with_password,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "change_role",
     "list_roles",
     "list_users",
+    "list_users_with_password",
 ]

@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from scheduly.auth.models import AuthenticatedUser
 from scheduly.db.connection import Database
 from scheduly.models import Role, RoleId
@@ -60,3 +62,19 @@ def list_users(db: Database) -> list[AuthenticatedUser]:
 def list_roles(db: Database) -> list[Role]:
     """Все роли, отсортированные по id — для выпадающего списка смены роли."""
     return [Role.from_row(row) for row in db.query("SELECT * FROM roles ORDER BY id")]
+
+
+def list_users_with_password(db: Database) -> list[sqlite3.Row]:
+    """Все пользователи вместе с паролем в открытом виде — перенос
+    LoadUsers из UserManagementForm.cs (там пароль выбранного
+    пользователя показывается скрытым текстовым полем с кнопкой
+    «Показать»). Только для панели управления пользователями —
+    list_users() без пароля используется во всех остальных местах."""
+    return db.query(
+        """
+        SELECT u.id, u.username, u.display_name, u.password, u.role_id, r.name AS role_name
+        FROM users u
+        JOIN roles r ON u.role_id = r.id
+        ORDER BY r.id, u.display_name
+        """
+    )
