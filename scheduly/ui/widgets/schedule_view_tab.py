@@ -69,6 +69,10 @@ class ScheduleViewTab(QWidget):
         self._teacher_combo = QComboBox()
         self._teacher_combo.currentIndexChanged.connect(self._rebuild_grid)
 
+        self._week_combo = QComboBox()
+        self._week_combo.addItems(["Обе недели", "Нечётная", "Чётная"])
+        self._week_combo.currentIndexChanged.connect(self._rebuild_grid)
+
         filters_row = QHBoxLayout()
         filters_row.addWidget(QLabel("Класс:"))
         filters_row.addWidget(self._class_combo)
@@ -78,6 +82,8 @@ class ScheduleViewTab(QWidget):
         filters_row.addWidget(self._day_combo)
         filters_row.addWidget(QLabel("Учитель:"))
         filters_row.addWidget(self._teacher_combo)
+        filters_row.addWidget(QLabel("Неделя:"))
+        filters_row.addWidget(self._week_combo)
         filters_row.addStretch()
 
         self._table = QTableWidget()
@@ -144,6 +150,7 @@ class ScheduleViewTab(QWidget):
             self._table.setRowHeight(row, 64)
 
         teacher_filter = self._teacher_combo.currentData()
+        week_mode = self._week_combo.currentIndex()
         rows = schedule.get_class_schedule(self._db, class_id)
         conflict_slots = {
             (c["day_of_week_id"], c["lesson_number"]) for c in schedule.get_class_conflicts(self._db, class_id)
@@ -155,10 +162,12 @@ class ScheduleViewTab(QWidget):
                 continue
             if teacher_filter is not None and lesson["teacher_id"] != teacher_filter:
                 continue
+            if week_mode != 0 and lesson["week_parity"] not in (0, week_mode):
+                continue
             key = (lesson["day_of_week_id"], lesson["lesson_number"])
             slots[key].append(
                 ScheduleCellEntry(
-                    text=_format_lesson(lesson),
+                    text=_format_lesson(lesson, week_mode=week_mode),
                     week_parity=lesson["week_parity"],
                     is_conflict=key in conflict_slots,
                 )
@@ -185,6 +194,7 @@ class ScheduleViewTab(QWidget):
         self._table.verticalHeader().setVisible(False)
 
         teacher_filter = self._teacher_combo.currentData()
+        week_mode = self._week_combo.currentIndex()
         conflict_slots = schedule.get_all_conflict_slots(self._db)
         bold_font = QFont()
         bold_font.setBold(True)
@@ -216,6 +226,8 @@ class ScheduleViewTab(QWidget):
                     continue
                 if teacher_filter is not None and lesson["teacher_id"] != teacher_filter:
                     continue
+                if week_mode != 0 and lesson["week_parity"] not in (0, week_mode):
+                    continue
                 row = start + lesson["lesson_number"] - 1
                 col = 2 + days.index(lesson["day_of_week_id"])
                 key = (lesson["day_of_week_id"], lesson["lesson_number"])
@@ -223,7 +235,7 @@ class ScheduleViewTab(QWidget):
                 entries = [
                     *existing,
                     ScheduleCellEntry(
-                        text=_format_lesson(lesson, compact=True),
+                        text=_format_lesson(lesson, compact=True, week_mode=week_mode),
                         week_parity=lesson["week_parity"],
                         is_conflict=key in conflict_slots,
                     ),
@@ -233,8 +245,12 @@ class ScheduleViewTab(QWidget):
                 self._table.setItem(row, col, item)
 
 
-def _format_lesson(lesson, *, compact: bool = False) -> str:
-    prefix = f"{lesson['week_parity_label']}{lesson['subgroup_label']}".strip()
+def _format_lesson(lesson, *, compact: bool = False, week_mode: int = 0) -> str:
+    # Метка чётности недели скрывается, когда сам фильтр уже сузил вид
+    # до одной чётности — она была бы избыточна на каждой записи (та же
+    # логика, что и weekMode в FormatEntryPrefix оригинала).
+    week_label = lesson["week_parity_label"] if week_mode == 0 else ""
+    prefix = f"{week_label}{lesson['subgroup_label']}".strip()
     subject_line = f"{prefix} {lesson['subject_name']}" if prefix else lesson["subject_name"]
     if compact:
         return f"{subject_line}\n{lesson['teacher_full_name']}/{lesson['classroom_number']}"
