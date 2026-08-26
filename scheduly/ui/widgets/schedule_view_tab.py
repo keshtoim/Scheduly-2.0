@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 
 from scheduly.db.connection import Database
 from scheduly.services import excel_export, references, schedule
+from scheduly.ui.theme import Theme, current_theme
 from scheduly.ui.widgets.schedule_cell_delegate import (
     ENTRIES_ROLE,
     ScheduleCellDelegate,
@@ -59,9 +60,22 @@ _ALL_CLASSES_LABEL = "Все классы"
 _LEVELS = ["Все ступени", "Начальная школа (1–4)", "Основная школа (5–9)", "Средняя школа (10–11)"]
 _LEVEL_RANGES: list[tuple[int, int] | None] = [None, (1, 4), (5, 9), (10, 11)]
 
-_CLASS_LABEL_BG = QColor(40, 55, 80)
-_BLOCK_BG_EVEN = QColor(35, 35, 40)
-_BLOCK_BG_ODD = QColor(28, 28, 32)
+# Полосатая заливка блока класса в режиме «Все классы» — не через
+# делегата (это обычные QTableWidgetItem), но так же зависит от темы,
+# как и цвета ScheduleCellDelegate. Светлая — буквальные ARGB
+# оригинала (там же светлый WinForms-фон), тёмная — адаптация.
+_CLASS_LABEL_BG = {
+    Theme.LIGHT: QColor(230, 240, 255),
+    Theme.DARK: QColor(40, 55, 80),
+}
+_BLOCK_BG_EVEN = {
+    Theme.LIGHT: QColor(255, 255, 255),
+    Theme.DARK: QColor(35, 35, 40),
+}
+_BLOCK_BG_ODD = {
+    Theme.LIGHT: QColor(248, 252, 255),
+    Theme.DARK: QColor(28, 28, 32),
+}
 
 
 class ScheduleViewTab(QWidget):
@@ -260,17 +274,21 @@ class ScheduleViewTab(QWidget):
         conflict_slots = schedule.get_all_conflict_slots(self._db)
         bold_font = QFont()
         bold_font.setBold(True)
+        theme = current_theme()
+        class_label_bg = _CLASS_LABEL_BG[theme]
+        block_bg_even = _BLOCK_BG_EVEN[theme]
+        block_bg_odd = _BLOCK_BG_ODD[theme]
 
         for class_index, class_row in enumerate(classes):
             start = class_index * _LESSON_COUNT
-            block_bg = _BLOCK_BG_EVEN if class_index % 2 == 0 else _BLOCK_BG_ODD
+            block_bg = block_bg_even if class_index % 2 == 0 else block_bg_odd
 
             for lesson_number in range(1, _LESSON_COUNT + 1):
                 row = start + lesson_number - 1
                 self._table.setRowHeight(row, 46)
 
                 class_item = QTableWidgetItem(class_row["class_name"] if lesson_number == 1 else "")
-                class_item.setBackground(_CLASS_LABEL_BG)
+                class_item.setBackground(class_label_bg)
                 class_item.setFont(bold_font)
                 self._table.setItem(row, 0, class_item)
 
