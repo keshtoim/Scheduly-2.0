@@ -1,15 +1,19 @@
-"""Переключение темы оформления (светлая/тёмная) — новая возможность,
-которой в оригинале не было (WinForms-приложение всегда светлое).
+"""Личные настройки отображения — тема (светлая/тёмная) и размер
+шрифта. Новая возможность, которой в оригинале не было (WinForms-
+приложение всегда светлое, фиксированный системный шрифт).
 
 Стиль приложения — Fusion: единственный стиль Qt, который одинаково
 честно раскрашивается по QPalette на любой ОС (нативные стили вроде
 "windows11" саму палитру во многом игнорируют, поэтому переключение
 не сработало бы предсказуемо).
 
-Выбор темы сохраняется в JSON рядом с проектом (не в scheduly_settings.json
-— тот привязан к конкретному файлу БД и хранит данные школы; тема же
-— личная настройка рабочего места, не должна сбрасываться при
-переключении на другую базу).
+Оба значения хранятся в одном JSON рядом с проектом (не в
+scheduly_settings.json — тот привязан к конкретному файлу БД и хранит
+данные школы; эти же — личные настройки рабочего места, не должны
+сбрасываться при переключении на другую базу). load/save читают и
+пишут файл целиком через общие _load_settings_file/_save_settings_file,
+чтобы сохранение темы не затирало уже сохранённый размер шрифта и
+наоборот.
 
 ScheduleCellDelegate и подобные места с ручной отрисовкой не читают
 QPalette автоматически (Qt не умеет применить палитру к кастомному
@@ -40,8 +44,24 @@ class Theme(str, Enum):
 
 
 DEFAULT_THEME = Theme.DARK
+DEFAULT_FONT_SIZE = 10
+FONT_SIZE_MIN = 8
+FONT_SIZE_MAX = 16
 
 _current_theme = DEFAULT_THEME
+
+
+def _load_settings_file() -> dict:
+    if not _SETTINGS_PATH.exists():
+        return {}
+    try:
+        return json.loads(_SETTINGS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_settings_file(data: dict) -> None:
+    _SETTINGS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def current_theme() -> Theme:
@@ -54,19 +74,16 @@ def current_theme() -> Theme:
 def load_theme() -> Theme:
     """Сохранённая тема, либо DEFAULT_THEME, если ничего не сохранено
     или файл повреждён."""
-    if not _SETTINGS_PATH.exists():
-        return DEFAULT_THEME
     try:
-        data = json.loads(_SETTINGS_PATH.read_text(encoding="utf-8"))
-        return Theme(data.get("theme", DEFAULT_THEME.value))
-    except (OSError, ValueError):
+        return Theme(_load_settings_file().get("theme", DEFAULT_THEME.value))
+    except ValueError:
         return DEFAULT_THEME
 
 
 def save_theme(theme: Theme) -> None:
-    _SETTINGS_PATH.write_text(
-        json.dumps({"theme": theme.value}, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    data = _load_settings_file()
+    data["theme"] = theme.value
+    _save_settings_file(data)
 
 
 def apply_theme(app: QApplication, theme: Theme) -> None:
@@ -83,6 +100,28 @@ def toggle_theme(app: QApplication) -> Theme:
     apply_theme(app, new_theme)
     save_theme(new_theme)
     return new_theme
+
+
+def load_font_size() -> int:
+    """Сохранённый размер шрифта, либо DEFAULT_FONT_SIZE, если ничего
+    не сохранено, файл повреждён или значение вне разумных пределов."""
+    size = _load_settings_file().get("font_size", DEFAULT_FONT_SIZE)
+    if not isinstance(size, int) or not (FONT_SIZE_MIN <= size <= FONT_SIZE_MAX):
+        return DEFAULT_FONT_SIZE
+    return size
+
+
+def save_font_size(size: int) -> None:
+    data = _load_settings_file()
+    data["font_size"] = size
+    _save_settings_file(data)
+
+
+def apply_font_size(app: QApplication, size: int) -> None:
+    """Применяет размер шрифта ко всему приложению."""
+    font = app.font()
+    font.setPointSize(size)
+    app.setFont(font)
 
 
 def _build_palette(theme: Theme) -> QPalette:
