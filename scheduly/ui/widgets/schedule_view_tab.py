@@ -7,13 +7,21 @@ BuildSingleClassView (8 уроков × дни, один класс) в BuildAll
 режимах не просто прячет столбцы, а действительно убирает их — как и
 в оригинале.
 
-Фильтр по чётности недели, поиск с подсветкой и экспорт в Excel —
-следующими коммитами поверх этой же сетки.
+Поиск (перенос ApplySearch) срабатывает по кнопке/Enter, а не при
+каждом нажатии клавиши — как и в оригинале (textSearch_TextChanged
+сбрасывает подсветку только когда поле стало пустым; собственно поиск
+запускают buttonSearch_Click/textSearch_KeyDown). Совпадение
+проверяется по объединённому тексту всех уроков ячейки — если
+попадание есть, подсвечивается вся ячейка, а не отдельный урок внутри
+неё, так же, как cell.Value у оригинала — это единая строка на ячейку.
+
+Экспорт в Excel — следующим коммитом поверх этой же сетки.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
@@ -22,6 +30,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -86,6 +96,22 @@ class ScheduleViewTab(QWidget):
         filters_row.addWidget(self._week_combo)
         filters_row.addStretch()
 
+        self._search_edit = QLineEdit()
+        self._search_edit.setPlaceholderText("Поиск...")
+        self._search_edit.textChanged.connect(self._on_search_text_changed)
+        self._search_edit.returnPressed.connect(self._apply_search_highlight)
+        search_button = QPushButton("Найти")
+        search_button.clicked.connect(self._apply_search_highlight)
+        self._search_hint = QLabel()
+
+        search_row = QHBoxLayout()
+        search_row.addWidget(self._search_edit)
+        search_row.addWidget(search_button)
+        search_row.addWidget(self._search_hint)
+        search_row.addStretch()
+
+        self._day_column_start = 0
+
         self._table = QTableWidget()
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -94,6 +120,7 @@ class ScheduleViewTab(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addLayout(filters_row)
+        layout.addLayout(search_row)
         layout.addWidget(self._table)
 
         self.reload()
@@ -140,6 +167,7 @@ class ScheduleViewTab(QWidget):
 
     def _rebuild_single_class_grid(self, class_id: int) -> None:
         days = self._visible_days()
+        self._day_column_start = 0
         self._table.clear()
         self._table.setRowCount(_LESSON_COUNT)
         self._table.setColumnCount(len(days))
@@ -180,6 +208,7 @@ class ScheduleViewTab(QWidget):
 
     def _rebuild_all_classes_grid(self) -> None:
         days = self._visible_days()
+        self._day_column_start = 2
         level_range = _LEVEL_RANGES[self._level_combo.currentIndex()]
         classes = [
             c for c in references.list_classes(self._db)
@@ -243,6 +272,45 @@ class ScheduleViewTab(QWidget):
                 item = QTableWidgetItem()
                 item.setData(ENTRIES_ROLE, entries)
                 self._table.setItem(row, col, item)
+
+    def _on_search_text_changed(self, text: str) -> None:
+        # Как и в оригинале, подсветка живёт, пока поле не очистили —
+        # набор текста сам по себе поиск не запускает (только сброс при
+        # опустошении поля); запускает Enter/кнопка «Найти».
+        if not text.strip():
+            self._apply_search_highlight()
+
+    def _apply_search_highlight(self) -> None:
+        query = self._search_edit.text().strip().lower()
+        found = 0
+
+        for row in range(self._table.rowCount()):
+            for col in range(self._day_column_start, self._table.columnCount()):
+                item = self._table.item(row, col)
+                if item is None:
+                    continue
+                entries: list[ScheduleCellEntry] | None = item.data(ENTRIES_ROLE)
+                if not entries:
+                    continue
+
+                combined_text = "\n".join(entry.text for entry in entries)
+                match = bool(query) and query in combined_text.lower()
+                if match:
+                    found += 1
+
+                item.setData(
+                    ENTRIES_ROLE,
+                    [
+                        replace(entry, matches_search=match, dimmed=bool(query) and not match)
+                        for entry in entries
+                    ],
+                )
+
+        if not query:
+            self._search_hint.setText("")
+        else:
+            self._search_hint.setText(f"Найдено: {found}" if found > 0 else "Не найдено")
+            self._search_hint.setStyleSheet(f"color: {'seagreen' if found > 0 else 'crimson'};")
 
 
 def _format_lesson(lesson, *, compact: bool = False, week_mode: int = 0) -> str:

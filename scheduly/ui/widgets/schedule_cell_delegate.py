@@ -26,17 +26,29 @@ _ODD_WEEK_BG = QColor(40, 65, 100)
 _EVEN_WEEK_BG = QColor(70, 50, 95)
 _CONFLICT_BG = QColor(100, 40, 40)
 _CONFLICT_FG = QColor(255, 140, 140)
+_SEARCH_MATCH_BG = QColor(120, 100, 10)
+_SEARCH_MATCH_FG = QColor(255, 235, 150)
+_SEARCH_DIM_FG = QColor(120, 120, 120)
 _DIVIDER = QColor(120, 120, 160)
 _SELECTION_TINT = QColor(10, 132, 255, 60)
 
 
 @dataclass(frozen=True, slots=True)
 class ScheduleCellEntry:
-    """Один урок внутри ячейки сетки расписания."""
+    """Один урок внутри ячейки сетки расписания.
+
+    matches_search/dimmed заполняются подсветкой поиска (перенос
+    ApplySearch): matches_search красит фон под найденное — сильнее
+    приоритета конфликта, как и в оригинале (Gold перекрывает даже
+    MistyRose); dimmed — «поиск активен, но это не совпадение», гасит
+    текст, если запись не конфликтная (конфликт всегда остаётся ярким).
+    """
 
     text: str
     week_parity: int
     is_conflict: bool = False
+    matches_search: bool = False
+    dimmed: bool = False
 
 
 class ScheduleCellDelegate(QStyledItemDelegate):
@@ -66,7 +78,7 @@ class ScheduleCellDelegate(QStyledItemDelegate):
                 painter.setPen(_DIVIDER)
                 painter.drawLine(rect.x() + 2, y, rect.right() - 2, y)
 
-            painter.setPen(_CONFLICT_FG if entry.is_conflict else option.palette.text().color())
+            painter.setPen(self._foreground_for(entry, option))
             text_rect = part_rect.adjusted(4, 2, -4, -2)
             painter.drawText(
                 text_rect,
@@ -90,6 +102,8 @@ class ScheduleCellDelegate(QStyledItemDelegate):
 
     @staticmethod
     def _background_for(entry: ScheduleCellEntry) -> QColor:
+        if entry.matches_search:
+            return _SEARCH_MATCH_BG
         if entry.is_conflict:
             return _CONFLICT_BG
         if entry.week_parity == 1:
@@ -97,3 +111,13 @@ class ScheduleCellDelegate(QStyledItemDelegate):
         if entry.week_parity == 2:
             return _EVEN_WEEK_BG
         return QColor(Qt.GlobalColor.transparent)
+
+    @staticmethod
+    def _foreground_for(entry: ScheduleCellEntry, option) -> QColor:
+        if entry.is_conflict:
+            return _CONFLICT_FG
+        if entry.matches_search:
+            return _SEARCH_MATCH_FG
+        if entry.dimmed:
+            return _SEARCH_DIM_FG
+        return option.palette.text().color()
