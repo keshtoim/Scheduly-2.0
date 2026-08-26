@@ -191,3 +191,27 @@ def test_search_no_match_shows_not_found_hint(qapp, db: Database) -> None:
     tab = WorkloadTab(db)
     tab._search_edit.setText("совершенно точно нет такого текста нигде")
     assert tab._search_hint.text() == "Не найдено"
+
+
+def test_search_dim_color_differs_between_themes(qapp, db: Database) -> None:
+    from scheduly.ui import theme
+
+    theme.apply_theme(qapp, theme.Theme.DARK)
+    tab = WorkloadTab(db)
+    tab._search_edit.setText("5А")
+    tab._apply_search_highlight()
+    dark_dim = next(
+        tab._table.item(r, 1).foreground().color()
+        for r in range(tab._table.rowCount())
+        if tab._table.item(r, 0).background().color().name() != "#ffd700"
+    )
+
+    theme.apply_theme(qapp, theme.Theme.LIGHT)
+    tab._apply_search_highlight()
+    light_dim = next(
+        tab._table.item(r, 1).foreground().color()
+        for r in range(tab._table.rowCount())
+        if tab._table.item(r, 0).background().color().name() != "#ffd700"
+    )
+
+    assert dark_dim != light_dim

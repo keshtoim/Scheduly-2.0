@@ -114,7 +114,7 @@ def test_conflict_foreground_wins_over_search_dim(qapp, db: Database) -> None:
     assert conflict_entries
     assert all(e.dimmed for e in conflict_entries)  # флаг стоит...
     # ...но is_conflict в делегате имеет приоритет над dimmed при выборе цвета текста.
-    from scheduly.ui.widgets.schedule_cell_delegate import ScheduleCellDelegate, _CONFLICT_FG
+    from scheduly.ui.widgets.schedule_cell_delegate import ScheduleCellDelegate, _palette
 
     class _FakeOption:
         class palette:
@@ -126,5 +126,6 @@ def test_conflict_foreground_wins_over_search_dim(qapp, db: Database) -> None:
                         return None
                 return _C()
 
+    expected_conflict_fg = _palette()["conflict_fg"]
     for entry in conflict_entries:
-        assert ScheduleCellDelegate._foreground_for(entry, _FakeOption()) == _CONFLICT_FG
+        assert ScheduleCellDelegate._foreground_for(entry, _FakeOption(), _palette()) == expected_conflict_fg

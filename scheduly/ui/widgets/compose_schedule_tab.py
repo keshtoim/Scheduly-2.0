@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 from scheduly.db.connection import Database
 from scheduly.models import WeekParity
 from scheduly.services import references, schedule
+from scheduly.ui.theme import Theme, current_theme
 from scheduly.ui.widgets.schedule_cell_delegate import (
     ENTRIES_ROLE,
     ScheduleCellDelegate,
@@ -47,11 +48,27 @@ _DAY_NAMES = ["Понедельник", "Вторник", "Среда", "Чет�
 _LESSON_COUNT = 8
 _DIFF_ROW = _LESSON_COUNT  # последняя строка таблицы — сумма сложности дня
 
-_EMPTY_FG = QColor(120, 120, 120)
-_DIFF_EASY = (QColor(35, 60, 35), QColor(120, 200, 120))
-_DIFF_MEDIUM = (QColor(70, 65, 25), QColor(220, 200, 90))
-_DIFF_HARD = (QColor(75, 40, 20), QColor(230, 140, 80))
-_DIFF_EMPTY = (QColor(40, 40, 40), QColor(130, 130, 130))
+_EMPTY_FG = {
+    Theme.LIGHT: QColor(150, 150, 150),
+    Theme.DARK: QColor(120, 120, 120),
+}
+
+# (фон, текст) по уровню суммарной сложности дня — светлая тема
+# пастельная (тёмный текст на светлом), тёмная — наоборот.
+_DIFF_COLORS = {
+    Theme.LIGHT: {
+        "empty": (QColor(235, 235, 235), QColor(120, 120, 120)),
+        "easy": (QColor(220, 245, 220), QColor(35, 110, 35)),
+        "medium": (QColor(255, 245, 195), QColor(140, 110, 10)),
+        "hard": (QColor(255, 222, 200), QColor(165, 70, 15)),
+    },
+    Theme.DARK: {
+        "empty": (QColor(40, 40, 40), QColor(130, 130, 130)),
+        "easy": (QColor(35, 60, 35), QColor(120, 200, 120)),
+        "medium": (QColor(70, 65, 25), QColor(220, 200, 90)),
+        "hard": (QColor(75, 40, 20), QColor(230, 140, 80)),
+    },
+}
 
 
 class ComposeScheduleTab(QWidget):
@@ -189,19 +206,21 @@ class ComposeScheduleTab(QWidget):
         self._fill_difficulty_row(difficulty_by_day)
 
     def _fill_empty_slots(self, slots: dict[tuple[int, int], list[ScheduleCellEntry]]) -> None:
+        empty_fg = _EMPTY_FG[current_theme()]
         for lesson_number in range(1, _LESSON_COUNT + 1):
             for day_id in range(1, len(_DAY_NAMES) + 1):
                 if (day_id, lesson_number) in slots:
                     continue
                 item = QTableWidgetItem("+")
-                item.setForeground(_EMPTY_FG)
+                item.setForeground(empty_fg)
                 self._table.setItem(lesson_number - 1, day_id - 1, item)
 
     def _clear_empty_slots(self) -> None:
+        empty_fg = _EMPTY_FG[current_theme()]
         for lesson_number in range(1, _LESSON_COUNT + 1):
             for day_id in range(1, len(_DAY_NAMES) + 1):
                 item = QTableWidgetItem("+")
-                item.setForeground(_EMPTY_FG)
+                item.setForeground(empty_fg)
                 self._table.setItem(lesson_number - 1, day_id - 1, item)
 
     def _fill_difficulty_row(self, difficulty_by_day: dict[int, int]) -> None:
@@ -321,13 +340,14 @@ def _entry_menu_label(lesson) -> str:
 
 
 def _difficulty_colors(total: int) -> tuple[QColor, QColor]:
+    colors = _DIFF_COLORS[current_theme()]
     if total <= 0:
-        return _DIFF_EMPTY
+        return colors["empty"]
     if total <= 14:
-        return _DIFF_EASY
+        return colors["easy"]
     if total <= 25:
-        return _DIFF_MEDIUM
-    return _DIFF_HARD
+        return colors["medium"]
+    return colors["hard"]
 
 
 def _difficulty_tooltip(total: int) -> str:

@@ -6,10 +6,14 @@
 блоками с разделительной линией, а не просто через перенос строки.
 Один урок — просто подсвеченный фон на всю ячейку.
 
-Цвета — не буквальный перенос ARGB из оригинала (там они подобраны под
-светлую тему WinForms и на тёмном фоне этого приложения были бы
-нечитаемы), а тот же смысл (нечётная неделя — синий, чётная —
-фиолетовый, конфликт — красный), адаптированный под тёмную палитру.
+Цвета зависят от темы (theme.current_theme()) — Qt не применяет
+QPalette к кастомному paint() автоматически, поэтому делегат сам
+выбирает пару light/dark при каждой отрисовке. Для светлой темы взяты
+буквальные ARGB оригинала (ColorOddWeek/ColorEvenWeek/MistyRose/Gold —
+эта палитра и была рассчитана под светлый WinForms-фон); тёмная —
+адаптация с тем же смыслом (нечётная неделя — синий, чётная —
+фиолетовый, конфликт — красный, каждая чуть иначе, чтобы оставаться
+читаемой на тёмном фоне).
 """
 
 from __future__ import annotations
@@ -20,17 +24,38 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
+from scheduly.ui.theme import Theme, current_theme
+
 ENTRIES_ROLE = Qt.ItemDataRole.UserRole + 1
 
-_ODD_WEEK_BG = QColor(40, 65, 100)
-_EVEN_WEEK_BG = QColor(70, 50, 95)
-_CONFLICT_BG = QColor(100, 40, 40)
-_CONFLICT_FG = QColor(255, 140, 140)
-_SEARCH_MATCH_BG = QColor(120, 100, 10)
-_SEARCH_MATCH_FG = QColor(255, 235, 150)
-_SEARCH_DIM_FG = QColor(120, 120, 120)
-_DIVIDER = QColor(120, 120, 160)
 _SELECTION_TINT = QColor(10, 132, 255, 60)
+
+_PALETTES: dict[Theme, dict[str, QColor]] = {
+    Theme.LIGHT: {
+        "odd_week_bg": QColor(218, 234, 255),
+        "even_week_bg": QColor(235, 218, 255),
+        "conflict_bg": QColor(255, 228, 225),
+        "conflict_fg": QColor(139, 0, 0),
+        "search_match_bg": QColor(255, 215, 0),
+        "search_match_fg": QColor(0, 0, 0),
+        "search_dim_fg": QColor(160, 160, 160),
+        "divider": QColor(160, 160, 200),
+    },
+    Theme.DARK: {
+        "odd_week_bg": QColor(40, 65, 100),
+        "even_week_bg": QColor(70, 50, 95),
+        "conflict_bg": QColor(100, 40, 40),
+        "conflict_fg": QColor(255, 140, 140),
+        "search_match_bg": QColor(120, 100, 10),
+        "search_match_fg": QColor(255, 235, 150),
+        "search_dim_fg": QColor(120, 120, 120),
+        "divider": QColor(120, 120, 160),
+    },
+}
+
+
+def _palette() -> dict[str, QColor]:
+    return _PALETTES[current_theme()]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +86,7 @@ class ScheduleCellDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
 
+        colors = _palette()
         painter.save()
         rect = option.rect
         painter.fillRect(rect, option.palette.base())
@@ -72,13 +98,13 @@ class ScheduleCellDelegate(QStyledItemDelegate):
             height = (rect.bottom() - y + 1) if i == count - 1 else part_height
             part_rect = QRect(rect.x() + 1, y, rect.width() - 2, height)
 
-            painter.fillRect(part_rect, self._background_for(entry))
+            painter.fillRect(part_rect, self._background_for(entry, colors))
 
             if i > 0:
-                painter.setPen(_DIVIDER)
+                painter.setPen(colors["divider"])
                 painter.drawLine(rect.x() + 2, y, rect.right() - 2, y)
 
-            painter.setPen(self._foreground_for(entry, option))
+            painter.setPen(self._foreground_for(entry, option, colors))
             text_rect = part_rect.adjusted(4, 2, -4, -2)
             painter.drawText(
                 text_rect,
@@ -101,23 +127,23 @@ class ScheduleCellDelegate(QStyledItemDelegate):
         return QSize(base.width(), max(base.height(), 24 * len(entries) + 12))
 
     @staticmethod
-    def _background_for(entry: ScheduleCellEntry) -> QColor:
+    def _background_for(entry: ScheduleCellEntry, colors: dict[str, QColor]) -> QColor:
         if entry.matches_search:
-            return _SEARCH_MATCH_BG
+            return colors["search_match_bg"]
         if entry.is_conflict:
-            return _CONFLICT_BG
+            return colors["conflict_bg"]
         if entry.week_parity == 1:
-            return _ODD_WEEK_BG
+            return colors["odd_week_bg"]
         if entry.week_parity == 2:
-            return _EVEN_WEEK_BG
+            return colors["even_week_bg"]
         return QColor(Qt.GlobalColor.transparent)
 
     @staticmethod
-    def _foreground_for(entry: ScheduleCellEntry, option) -> QColor:
+    def _foreground_for(entry: ScheduleCellEntry, option, colors: dict[str, QColor]) -> QColor:
         if entry.is_conflict:
-            return _CONFLICT_FG
+            return colors["conflict_fg"]
         if entry.matches_search:
-            return _SEARCH_MATCH_FG
+            return colors["search_match_fg"]
         if entry.dimmed:
-            return _SEARCH_DIM_FG
+            return colors["search_dim_fg"]
         return option.palette.text().color()
