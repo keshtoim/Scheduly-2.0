@@ -3,8 +3,11 @@
 В оригинале «Пользователи» и «Настройки» — не вкладки, а кнопки,
 открывающие отдельные диалоги (UserManagementForm/SettingsForm); здесь
 «Пользователи» сделана вкладкой — более привычный для табового
-интерфейса паттерн, а не буквальный перенос. «Настройки» пока не
-перенесены вовсе.
+интерфейса паттерн, а не буквальный перенос. «Настройки» осталась
+диалогом (редко используемая админская утилита, не тянет на
+постоянную вкладку) — открывается кнопкой на панели инструментов,
+видна только при can_edit, так же, как buttonSettings.Visible в
+оригинале.
 
 Роли без права редактирования («Учитель») в оригинале не теряют
 вкладки Составление/Нагрузка/Справочники из вида — они просто
@@ -14,10 +17,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QMainWindow, QTabWidget
+from PySide6.QtWidgets import QMainWindow, QTabWidget, QToolBar
 
 from scheduly.auth import AuthenticatedUser
 from scheduly.db.connection import Database
+from scheduly.ui.dialogs.settings_dialog import SettingsDialog
 from scheduly.ui.widgets.compose_schedule_tab import ComposeScheduleTab
 from scheduly.ui.widgets.references_widget import ReferencesWidget
 from scheduly.ui.widgets.schedule_view_tab import ScheduleViewTab
@@ -48,5 +52,15 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(tabs)
 
+        if user.can_edit:
+            toolbar = QToolBar()
+            toolbar.setMovable(False)
+            settings_action = toolbar.addAction("⚙ Настройки")
+            settings_action.triggered.connect(self._on_settings_clicked)
+            self.addToolBar(toolbar)
+
         access = "просмотр и составление" if user.can_edit else "только просмотр"
         self.statusBar().showMessage(f"{user.display_name} — {user.role_name} | Расписание: {access}")
+
+    def _on_settings_clicked(self) -> None:
+        SettingsDialog(self._db, parent=self).exec()
