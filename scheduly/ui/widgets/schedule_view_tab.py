@@ -192,6 +192,12 @@ class ScheduleViewTab(QWidget):
         self._table.setHorizontalHeaderLabels([_DAY_NAMES[d - 1] for d in days])
         self._table.setVerticalHeaderLabels([str(n) for n in range(1, _LESSON_COUNT + 1)])
         self._table.verticalHeader().setVisible(True)
+        # Все столбцы — дни, поровну растягиваются на всю ширину. В
+        # режиме «Все классы» первые два столбца были узкими
+        # (ResizeToContents) — сбрасываем режим, иначе он утянется сюда.
+        header = self._table.horizontalHeader()
+        for col in range(len(days)):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
         for row in range(_LESSON_COUNT):
             self._table.setRowHeight(row, 64)
 
@@ -239,6 +245,15 @@ class ScheduleViewTab(QWidget):
         self._table.setHorizontalHeaderLabels(["Класс", "Ур."] + [_DAY_NAMES[d - 1] for d in days])
         self._table.setRowCount(len(classes) * _LESSON_COUNT)
         self._table.verticalHeader().setVisible(False)
+
+        # «Класс» и «Ур.» — узкие подписи (много ли места нужно тексту
+        # «10А» или цифре «8»?), тянуть их наравне с колонками дней ни к
+        # чему — раньше это оставляло гигантские пустые поля.
+        header = self._table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        for col in range(2, column_count):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
 
         teacher_filter = self._teacher_combo.currentData()
         week_mode = self._week_combo.currentIndex()
