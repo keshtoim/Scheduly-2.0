@@ -89,14 +89,19 @@ class ComposeScheduleTab(QWidget):
         self._week_view = WeekParity.EVERY
 
         self._class_list = QListWidget()
-        self._class_list.setMaximumWidth(160)
+        # Ширина под ~6 символов ("11В" с запасом) от РЕАЛЬНОГО шрифта
+        # списка, а не захардкоженный пиксель — иначе при увеличении
+        # размера шрифта в Настройках названия классов обрезались бы.
+        self._class_list.setMaximumWidth(self._class_list.fontMetrics().horizontalAdvance("XXXXXX") + 40)
         self._class_list.currentRowChanged.connect(self._on_class_changed)
 
         # Список классов можно скрыть, если сетка нужна во всю ширину —
         # кнопка-стрелка остаётся видимой в узкой полоске, чтобы список
         # можно было вернуть обратно.
         self._sidebar_toggle = QPushButton("◀")
-        self._sidebar_toggle.setFixedWidth(18)
+        toggle_metrics = self._sidebar_toggle.fontMetrics()
+        toggle_width = max(toggle_metrics.horizontalAdvance("◀"), toggle_metrics.horizontalAdvance("▶")) + 16
+        self._sidebar_toggle.setFixedWidth(toggle_width)
         self._sidebar_toggle.setToolTip("Скрыть список классов")
         self._sidebar_toggle.clicked.connect(self._on_sidebar_toggle_clicked)
 
